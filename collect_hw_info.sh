@@ -26,7 +26,7 @@
 # 注释约定：'# ====' 分章节，'# ----' 分小节，'#' 说明设计意图与已知坑。
 # =============================================================================
 
-SCRIPT_VERSION="5.24.5"
+SCRIPT_VERSION="5.24.6"
 SCRIPT_NAME=$(basename "$0")
 
 # ---- 硬盘性能测试配置 ----
@@ -214,9 +214,13 @@ ${SCRIPT_NAME} v${SCRIPT_VERSION} — 完整说明
       模组型号 / SN / Rank 明细（同规格合并标数量）
   四、硬盘与 SMART 通电信息
       厂商 / 系列（设备原文，不推断）/ 型号 / 类型·接口 / SN 独立列；
-      末尾「采集说明」写明 SN 与厂商来源；同节续 SMART 通电时长 / 次数 /
-      健康 / 温度 / 出厂装配日期，首部写明「SMART 后端程序」= 来源级别 +
-      smartctl 版本 + 路径，版本 < 7.4 时另给「后端能力」行
+      末尾「采集说明」写明 SN 与厂商来源；续 RAID 检测（/proc/mdstat 原文、
+      sysfs MD 成员盘、PCI class 0x0104 RAID 控制器、scsi_host 驱动名原文，
+      只回显不推断阵列级别）；同节续 SMART 通电时长 / 次数 / 健康 / 温度 /
+      出厂装配日期，首部写明「SMART 后端程序」= 来源级别 + smartctl 版本 +
+      路径，版本 < 7.4 时另给「后端能力」行
+      RAID「未检测到」只表示内核 / PCI 未报告，不等于一定没组；硬件 RAID 卡
+      把成员盘隐藏为逻辑盘时看不到成员关系；Btrfs / ZFS / LVM 不在检测范围
   五、网卡信息
       MAC / 型号 / 状态 / 速率 / IP（已过滤 sit、ip6tnl、veth、CAN 总线等
       虚拟或非以太网接口）
@@ -2422,6 +2426,95 @@ collect_disk_info() {
 }
 
 # =============================================================================
+# RAID 信息（并入「四、硬盘与 SMART 通电信息」，不新增章节、不新增列）
+# 只回显内核 / PCI 自报原文：/proc/mdstat、sysfs 目录名、PCI class 文件、
+# scsi_host proc_name。不推断阵列级别，也不把「未检测到」写成「没有 RAID」。
+# 参数 1/2 仅用于离线单测注入（mdstat 文件 / sysfs 根），生产调用不传。
+# =============================================================================
+collect_raid_info() {
+    local mdstat_file="${1:-/proc/mdstat}"
+    local sysfs_root="${2:-/sys}"
+    sysfs_root="${sysfs_root%/}"
+
+    # ① /proc/mdstat 原文：Linux MD 软 RAID 的内核状态（Personalities、
+    #    md127 : active raid1 sda1[0] sdb1[1]、unused devices 等）。
+    #    只压掉首尾空白、把换行换成 " | "，内容一字不改。
+    local mdstat_line=""
+    if [ -r "$mdstat_file" ]; then
+        mdstat_line=$(awk '
+            { sub(/^[[:space:]]+/, ""); sub(/[[:space:]]+$/, "")
+              if (length($0)) printf "%s%s", (n++ ? " | " : ""), $0 }
+            END { print "" }
+        ' "$mdstat_file" 2>/dev/null)
+    fi
+
+    # ② MD 阵列设备与成员盘：直接读 sysfs 目录名（内核导出的原文），
+    #    不调用 mdadm，避免离线机缺工具时漏采。
+    local f d m slaves md_count=0 md_devs="" md_members=""
+    for f in "${sysfs_root}"/block/md*; do
+        [ -e "$f" ] || continue
+        d=$(basename -- "$f")
+        md_count=$((md_count + 1))
+        md_devs="${md_devs}${md_devs:+, }${d}"
+        slaves=""
+        for m in "$f"/slaves/*; do
+            [ -e "$m" ] || continue
+            slaves="${slaves}${slaves:+, }$(basename -- "$m")"
+        done
+        md_members="${md_members}${md_members:+; }${d}: ${slaves:-slaves 目录为空}"
+    done
+
+    # ③ PCI RAID bus controller：class 前 4 位 0104 是 PCI-SIG 定义的设备类
+    #    （01 = mass storage, 04 = RAID），读 sysfs class 文件本身，不解析
+    #    lspci 字符串、不按厂商名判断。lspci 可读名只作附加原文。
+    local c addr cls ltxt pci_raid="" pci_count=0
+    for c in "${sysfs_root}"/bus/pci/devices/*/class; do
+        [ -r "$c" ] || continue
+        cls=$(cat "$c" 2>/dev/null | tr -d '\r\n')
+        case "$cls" in 0x0104*|0104*) ;; *) continue ;; esac
+        addr=$(basename -- "$(dirname -- "$c")")
+        pci_count=$((pci_count + 1))
+        pci_raid="${pci_raid}${pci_raid:+; }${addr} class=${cls}"
+        if [ "${TOOL_LSPCI:-0}" -eq 1 ]; then
+            ltxt=$(lspci -nn -s "$addr" 2>/dev/null | head -1 | trim)
+            [ -n "$ltxt" ] && pci_raid="${pci_raid} [${ltxt}]"
+        fi
+    done
+
+    # ④ 存储控制器驱动名（scsi_host proc_name 原文）。只作线索原样列出，
+    #    不判断「这个驱动是不是 RAID 卡」——那属于推断。最多 8 条避免长行。
+    local h hn pn host_drivers="" host_count=0
+    for h in "${sysfs_root}"/class/scsi_host/host*/proc_name; do
+        [ -r "$h" ] || continue
+        [ "$host_count" -ge 8 ] && break
+        hn=$(basename -- "$(dirname -- "$h")")
+        pn=$(cat "$h" 2>/dev/null | tr -d '\r\n')
+        [ -z "$pn" ] && continue
+        host_count=$((host_count + 1))
+        host_drivers="${host_drivers}${host_drivers:+; }${hn}=${pn}"
+    done
+
+    # 总览只做「内核 / PCI 报了什么」的事实计数，不下「已组 / 未组」结论。
+    local summary="内核 MD 阵列 (sysfs block/md*): ${md_count} 个"
+    [ -n "$md_devs" ] && summary="${summary} (${md_devs})"
+    [ -n "$md_members" ] && summary="${summary}；MD 成员盘: ${md_members}"
+    summary="${summary}；PCI RAID 控制器 (class 0x0104): ${pci_count} 个"
+    if [ "$md_count" -eq 0 ] && [ "$pci_count" -eq 0 ]; then
+        summary="${summary}（内核 / PCI 均未报告 RAID 相关设备）"
+    fi
+
+    add_row "RAID 检测（内核 / PCI 原文）" "$summary"
+    if [ -n "$mdstat_line" ]; then
+        add_row "RAID · /proc/mdstat 原文" "$mdstat_line"
+    else
+        add_row "RAID · /proc/mdstat 原文" "未提供（内核未导出 /proc/mdstat 或不可读）"
+    fi
+    [ -n "$pci_raid" ] && add_row "RAID · PCI 控制器原文 (class 0x0104)" "$pci_raid"
+    [ -n "$host_drivers" ] && add_row "RAID · 存储控制器驱动原文 (sysfs proc_name)" "$host_drivers"
+    add_row "RAID 检测口径" "只回显 /proc/mdstat、sysfs 目录名与 PCI class 原文，不推断阵列级别；未检测到仅表示内核 / PCI 未报告，硬件 RAID 卡把成员盘隐藏为逻辑盘时脚本看不到成员关系，请以 RAID 卡管理工具 / BIOS 为准；Btrfs / ZFS / LVM 软 RAID 不在本检测范围"
+}
+
+# =============================================================================
 # 硬盘 SMART 通电信息采集（默认对所有物理盘执行，无需 -d 参数）
 # =============================================================================
 collect_smart_info() {
@@ -3902,7 +3995,7 @@ main() {
     collect_os_info;      add_blank
     collect_cpu_info;     add_blank
     collect_memory_info;  add_blank
-    collect_disk_info;    add_blank
+    collect_disk_info; collect_raid_info; add_blank
     collect_smart_info;   add_blank
     collect_network_info; add_blank
     collect_gpu_info;     add_blank

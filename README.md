@@ -176,7 +176,7 @@ sudo bash /media/usb/collect_hw_info.sh -o "$OUT/hw.xls"
 | 一、基本信息与系统版本 | 主机名、采集时间、设备序列号；操作系统、架构、内核、BIOS、主板、制造商（原「二、系统版本信息」并入，两组行之间保留空行分隔） |
 | 二、CPU 信息 | 路数（单/双/多路）、每路核心、物理核心总数、SMT、NUMA、每颗插槽明细 |
 | 三、内存信息 | **厂商（DMI 原文，不推断）**、总容量、内存条数量、**「内存条序列号 (SN)」按插槽逐条汇总行**、类型、插槽容量合计、模组型号 / SN / Rank 明细（同规格合并标数量） |
-| 四、硬盘与 SMART 通电信息 | **厂商 / 系列（设备报告英文原文）** / 型号 / 类型·接口 / **SN 独立列**（不做品牌推断；含 NVMe / SATA SSD 六级 SN 回退，来源写在「采集说明」）；同节续 **通电时长 / 通电次数 / 健康 / 温度**、出厂装配日期、SMART 后端来源与版本 |
+| 四、硬盘与 SMART 通电信息 | **厂商 / 系列（设备报告英文原文）** / 型号 / 类型·接口 / **SN 独立列**（不做品牌推断；含 NVMe / SATA SSD 六级 SN 回退，来源写在「采集说明」）；**RAID 检测**（`/proc/mdstat` 原文、sysfs MD 成员盘、PCI `class 0x0104` RAID 控制器、`scsi_host` 驱动名原文，只回显不推断）；同节续 **通电时长 / 通电次数 / 健康 / 温度**、出厂装配日期、SMART 后端来源与版本 |
 | 五、网卡信息 | MAC、型号、状态、速率、IP（已过滤虚拟接口） |
 | 六、GPU、驱动与软件版本 | 显示控制器 / NVIDIA 卡与驱动版本；**驱动与软件版本**：网卡 / 显示 / 存储 / USB 控制器驱动版本、固件版本、`sshd` 版本 |
 | 七、硬盘分区与挂载信息 | 紧凑 6 列树形表（分区 / 大小 / 文件系统 / 挂载点 / 用量 / 标签·UUID），下方汇总压成两行 |
@@ -185,7 +185,7 @@ sudo bash /media/usb/collect_hw_info.sh -o "$OUT/hw.xls"
 
 **编号约定**：Excel 页签内的报表章节用中文数字「一~七」，`--help-full` 内置说明用 `1.~9.`，两套互不相干；上表章节清单里的「一、」「四、」等均指报表章节。
 
-**标题命名口径**：三个合并节按实际内容取名——第一节含设备身份与系统版本、第四节含硬盘标识与 SMART 通电/健康/出厂、第六节含 GPU 与各控制器驱动及 `sshd` 软件版本；其余四节是单一模块，标题直接对应模块名，不额外加字。`-d` 时新增的「硬盘详细信息与性能测试」按盘逐章顺延，分区表始终排最后。
+**标题命名口径**：三个合并节按实际内容取名——第一节含设备身份与系统版本、第四节含硬盘标识与 RAID 检测及 SMART 通电/健康/出厂、第六节含 GPU 与各控制器驱动及 `sshd` 软件版本；其余四节是单一模块，标题直接对应模块名，不额外加字。`-d` 时新增的「硬盘详细信息与性能测试」按盘逐章顺延，分区表始终排最后。
 
 ### 数据边界（避免误读）
 
@@ -193,6 +193,7 @@ sudo bash /media/usb/collect_hw_info.sh -o "$OUT/hw.xls"
 - **硬盘 SN（含固态盘 / NVMe）**：六级回退 ① `smartctl -i`（与 SMART 后端解耦：旧版后端走内嵌探针时即使有 smartctl 也不读标识，这是 SATA / NVMe 固态盘漏 SN 的主因；NVMe 另试控制器节点 `/dev/nvmeN`）→ ② `lsblk -o SERIAL`（`-d` 组合失败时去掉 `-d` 重试）→ ③ `udevadm` → ④ `sysfs`（`device/serial`；NVMe **只取本盘推导出的** `/sys/class/nvme/nvmeN/serial`，不遍历其他控制器，避免多 NVMe 串号）→ ⑤ SCSI VPD 0x80 → ⑥ `nvme id-ctrl`。**④⑥ 只对 NVMe 生效；SATA SSD 主要靠 ①②③⑤**。不用 WWN 冒充；读不到显示「未提供」，以盘体标签为准，并按「采集说明」提示手工核对 `smartctl -i` / `smartctl -d sat -i`。
 - **出厂日期**：ATA / NVMe / SMART 标准里**没有**生产日期字段。FARM 是**希捷厂商私有码**（私有日志页 `0xA6`，跨厂商的 Device Statistics 日志 `0xB1` 里没有 Assembly Date），仅部分希捷盘可读 `Assembly Date (YYWW)` 原始值（需 smartctl ≥ 7.4；Exos 2018 年后基本支持，消费级看年份，USB 桥可能不透传），其余凭 SN 查厂商官网或看盘体标签。装配日期 ≠ 购买日期 ≠ 首次使用日期。
   **v5.24.2 起原始值原样写入、不做任何解读**：该私有码编码方式不统一，脚本不猜年周、不换算世纪、不做任何判断，读到什么写什么（如 `2602` 就显示 `2602`）。年周含义与准确生产日期以盘体标签 `DOM`（Date of Manufacture，精确到日）为准，标签始终比 FARM 权威。
+- **RAID 检测只看内核 / PCI 原文**：数据来源是 `/proc/mdstat`（Linux MD 软 RAID 内核状态）、`/sys/block/md*` 与 `slaves/` 目录名（MD 成员盘）、`/sys/bus/pci/devices/*/class`（PCI-SIG 定义的 `0x0104xx` = RAID bus controller）、`/sys/class/scsi_host/host*/proc_name`（存储控制器驱动名）。脚本**只做事实计数与原样回显，不推断阵列级别，也不把「未检测到」写成「没有 RAID」**。硬件 RAID 卡把成员盘隐藏成逻辑盘时内核看不到成员关系，需以 RAID 卡管理工具或 BIOS 为准；Btrfs / ZFS / LVM 软 RAID 不在此检测范围。不依赖 `mdadm` / `dmraid`，离线机也能采。
 - **虚拟机 / 云块存储**（如 Oracle BlockVolume）不提供物理通电计数器，属预期行为，Excel 会写明原因且**不计警告**。
 - **驱动版本**：内核内置驱动常不声明 `version` 字段，显示「未提供」不是采集失败；形如 `name: xxx` 的 `modinfo` 字段行（来源未定案）也会被形态校验拦下，不会当成版本号。
 - **内存厂商不做自动识别**：v5.22.0 起删除旧版「模组型号前缀 → 中文品牌」推断（`KVR*`→金士顿、`M39*`→三星、JEDEC 厂商码映射），这一节只读 `dmidecode -t memory` 的 `Manufacturer` 原文——含 `0x802C` 这类厂商码也原样保留、不翻译、不映射成中文品牌。BIOS 没填或填 `Unknown` / `<BAD INDEX>` 时写「未提供（BIOS 未填）」，以内存条物理标签为准。与硬盘厂商/系列同一口径。
@@ -266,6 +267,20 @@ SMART 数据要发 `ioctl`（ATA PASS-THROUGH / NVMe Get Log Page），普通用
 **Q：厂商 / 系列列显示「—」，是脚本没采到吗？**
 不是。多数国产盘 / OEM 盘的固件只报型号、SN、固件版本，不报厂商或系列字段，程序无从读出。查看「四、硬盘与 SMART 通电信息」末尾「采集说明」里的「厂商/系列」来源即可确认；品牌请以盘体标签为准（例如标签上印的「华电通信 HUADIAN COMMUNICATION」）。脚本刻意不按型号前缀猜品牌，避免误判。
 
+**Q：脚本能看出这台机器组没组 RAID 吗？**
+
+能看出**内核 / PCI 报告了什么**，每台机器的「四、硬盘与 SMART 通电信息」里都有 RAID 行：
+
+| 行 | 内容 |
+|---|---|
+| `RAID 检测（内核 / PCI 原文）` | 内核 MD 阵列个数与设备名、MD 成员盘、PCI `class 0x0104` RAID 控制器个数 |
+| `RAID · /proc/mdstat 原文` | `Personalities`、`md127 : active raid1 sda1[0] sdb1[1]`、`unused devices` 等，换行以 ` \| ` 连接，内容不改 |
+| `RAID · PCI 控制器原文 (class 0x0104)` | 仅在检测到 RAID 控制器时出现：PCI 地址 + class 原文 + `lspci -nn` 可读名 |
+| `RAID · 存储控制器驱动原文 (sysfs proc_name)` | `host0=megaraid_sas` 这类驱动名原文，仅作线索，不判断是不是 RAID 卡 |
+| `RAID 检测口径` | 边界说明，固定输出 |
+
+组了软 RAID 的机器会看到 `md127`、成员盘和 `raid1` 原文；没组且无 RAID 卡时显示「内核 / PCI 均未报告 RAID 相关设备」。**这个「未检测到」不等于一定没组**——硬件 RAID 卡后的逻辑盘会藏起成员盘，请以 RAID 卡管理工具 / BIOS 为准。Btrfs / ZFS / LVM 不在检测范围。
+
 **Q：固态盘显示「未提供」SN？**
 先看「四、硬盘与 SMART 通电信息」末尾「采集说明」里的 SN 来源，再手工核对 `sudo smartctl -i /dev/xxx`（经 USB/SATA 桥接时加 `-d sat`）。
 - **SATA SSD**（如国产固态盘）：v5.21.6 起 `smartctl -i` 已与 SMART 后端解耦，旧版「后端走内嵌探针 → 完全不读标识」的漏采已修；另补了 `lsblk` 无 `-d` 重试、`udevadm` 属性扩展、VPD 0x80 多路径。若仍读不到，多为固件/桥接不导出 SN，以盘体标签为准。
@@ -313,4 +328,4 @@ Excel XML Spreadsheet 2003 是纯 XML，Bash 直接拼字符串就能生成，�
 
 ---
 
-当前脚本版本：**v5.24.5**（随时可用 `./collect_hw_info.sh -v` 确认）
+当前脚本版本：**v5.24.6**（随时可用 `./collect_hw_info.sh -v` 确认）
