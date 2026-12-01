@@ -26,7 +26,7 @@
 # 注释约定：'# ====' 分章节，'# ----' 分小节，'#' 说明设计意图与已知坑。
 # =============================================================================
 
-SCRIPT_VERSION="5.24.6"
+SCRIPT_VERSION="5.24.7"
 SCRIPT_NAME=$(basename "$0")
 
 # ---- 硬盘性能测试配置 ----
@@ -302,10 +302,15 @@ ${SCRIPT_NAME} v${SCRIPT_VERSION} — 完整说明
 
 7. 注意
   读取 SMART 需要 root（或 CAP_SYS_RAWIO），与是否安装工具无关。
-  虚拟机磁盘、云块存储（如 Oracle BlockVolume）、部分 USB 桥接、硬件 RAID
-  卡后的盘不提供物理通电计数器：显示「未获取到」属预期行为，脚本会识别
-  虚拟环境并在 Excel 写明原因，且不计入警告；请在宿主机或物理机采集。
-  健康状态显示 OK 仅为设备自评，不代表有完整属性表。物理机读不到才计警告。
+  虚拟机磁盘、云块存储（如 Oracle BlockVolume）、部分 USB 桥接不提供物理
+  通电计数器：显示「未获取到」属预期行为，脚本会识别虚拟环境并在 Excel
+  写明原因，且不计入警告；请在宿主机或物理机采集。
+  v5.24.7 起：第四节 RAID 检测扫到 PCI class 0x0104 硬件 RAID 控制器时，
+  卡后的逻辑盘读不到通电信息同样按预期行为处理（写「环境说明」+ 保留
+  「提示」行、降为 [INFO]、不计警告），判据是 PCI 事实计数而非驱动名推断；
+  报表另给 megaraid,N 专用通道与 RAID 卡管理工具的核对建议。软 RAID（md）
+  不算此列，物理盘读不到仍计警告。
+  健康状态显示 OK 仅为设备自评，不代表有完整属性表。其余物理机读不到才计警告。
   脚本按 GNU coreutils / GNU grep / GNU sed 编写与验证；BusyBox 等精简
   环境未在支持范围内（其 grep 词边界、sed 换行处理与 GNU 存在差异）。
 
@@ -831,6 +836,8 @@ SMARTCTL_FARM_OK=0              # 版本是否 >= 7.4（支持 -l farm 读出厂
 SMART_ENV_IS_VM=0               # 是否虚拟机 / 云主机 / 虚拟块设备
 SMART_ENV_DESC=""               # 运行环境描述
 SMART_ENV_REASON=""             # 判定依据
+HW_RAID_CTRL=0                  # collect_raid_info 检测到 PCI class 0x0104 控制器时置 1
+HW_RAID_CTRL_NOTE=""            # 判据原文（PCI 地址 + class + lspci 可读名），供 SMART 段说明
 SMART_NATIVE_FAIL_REASON=""     # 内嵌探针不可用的真实原因（无 python3 / 自检失败 / 写不了临时文件）
 PERF_TEST_FILE=""               # 当前性能测试 mktemp 文件路径；EXIT/INT/TERM trap 用来清理大文件
 LOCK_FILE=""                    # 当前输出文件的 flock 载体；EXIT trap 只关 FD，不删文件
@@ -2435,6 +2442,10 @@ collect_raid_info() {
     local mdstat_file="${1:-/proc/mdstat}"
     local sysfs_root="${2:-/sys}"
     sysfs_root="${sysfs_root%/}"
+    # 判据只取 PCI class 0x0104（事实计数），不按驱动名 / 型号推断。
+    # 每次调用先重置，保证同一进程内重复调用幂等。
+    HW_RAID_CTRL=0
+    HW_RAID_CTRL_NOTE=""
 
     # ① /proc/mdstat 原文：Linux MD 软 RAID 的内核状态（Personalities、
     #    md127 : active raid1 sda1[0] sdb1[1]、unused devices 等）。
@@ -2512,6 +2523,14 @@ collect_raid_info() {
     [ -n "$pci_raid" ] && add_row "RAID · PCI 控制器原文 (class 0x0104)" "$pci_raid"
     [ -n "$host_drivers" ] && add_row "RAID · 存储控制器驱动原文 (sysfs proc_name)" "$host_drivers"
     add_row "RAID 检测口径" "只回显 /proc/mdstat、sysfs 目录名与 PCI class 原文，不推断阵列级别；未检测到仅表示内核 / PCI 未报告，硬件 RAID 卡把成员盘隐藏为逻辑盘时脚本看不到成员关系，请以 RAID 卡管理工具 / BIOS 为准；Btrfs / ZFS / LVM 软 RAID 不在本检测范围"
+
+    # 把「检测到硬件 RAID 控制器」这条事实传给 collect_smart_info：
+    # 卡后的逻辑盘不暴露物理盘 SMART 通电计数器，属已知预期行为，不应计警告。
+    if [ "$pci_count" -gt 0 ]; then
+        HW_RAID_CTRL=1
+        HW_RAID_CTRL_NOTE="${pci_raid:-PCI class 0x0104 RAID 控制器 ${pci_count} 个}"
+        [ -n "$host_drivers" ] && HW_RAID_CTRL_NOTE="${HW_RAID_CTRL_NOTE}；存储控制器驱动: ${host_drivers}"
+    fi
 }
 
 # =============================================================================
@@ -2618,6 +2637,8 @@ collect_smart_info() {
 
     [ "$found" -eq 0 ] && add_table_row "未检测到物理磁盘" "" ""
     if [ "$readable" -eq 0 ]; then
+        local phy_hint="未读取到通电信息：① 确认以 root 运行；② 部分 USB 硬盘盒需 SAT 透传；"
+        phy_hint="${phy_hint}③ 硬件 RAID 卡后的盘需 megaraid,N 等专用通道；④ 少数厂商用自定义属性布局"
         if [ "$SMART_ENV_IS_VM" -eq 1 ]; then
             # 虚拟盘 / 云块存储没有物理通电计数器，属预期行为，不计警告
             local vm_note="虚拟磁盘 / 云块存储不提供 SMART 通电属性；"
@@ -2627,9 +2648,19 @@ collect_smart_info() {
             [ -n "${Q_HEALTH:-}" ] && add_row "健康状态说明" "SMART 健康状态 ${Q_HEALTH} 仅为设备自评响应，不代表存在完整 SMART 属性表"
             add_row "如需物理盘通电信息" "请在宿主机或物理机上运行本脚本；虚拟机内无法获取"
             log_info "虚拟磁盘不提供 SMART 通电信息（预期行为），未计入警告"
+        elif [ "${HW_RAID_CTRL:-0}" -eq 1 ]; then
+            # 硬件 RAID 卡（PCI class 0x0104）把成员盘隐藏成逻辑盘，逻辑盘不向
+            # 内核暴露物理盘 SMART 通电计数器，与虚拟盘同属已知预期行为。
+            # 判据来自 collect_raid_info 的事实计数，不按驱动名 / 型号推断。
+            local raid_note="检测到 PCI class 0x0104 RAID 控制器：${HW_RAID_CTRL_NOTE}。"
+            raid_note="${raid_note}硬件 RAID 卡后的逻辑盘不提供物理盘 SMART 通电时长 / 通电次数；"
+            raid_note="${raid_note}此为预期行为，未计入警告，非脚本或权限故障"
+            add_row "环境说明" "$raid_note"
+            [ -n "${Q_HEALTH:-}" ] && add_row "健康状态说明" "SMART 健康状态 ${Q_HEALTH} 仅为设备自评响应，不代表存在完整 SMART 属性表"
+            add_row "提示" "$phy_hint"
+            add_row "如需物理盘通电信息" "用 smartctl -d megaraid,N -i /dev/sdX（N 从 0 起逐个试，按 RAID 卡型号选通道）或在 RAID 卡管理工具 / BIOS 中查看；台账里逻辑盘的 SN / 厂商是卡报出的原文，不是背后物理盘"
+            log_info "硬件 RAID 卡后逻辑盘不提供 SMART 通电信息（预期行为），未计入警告"
         else
-            local phy_hint="未读取到通电信息：① 确认以 root 运行；② 部分 USB 硬盘盒需 SAT 透传；"
-            phy_hint="${phy_hint}③ 硬件 RAID 卡后的盘需 megaraid,N 等专用通道；④ 少数厂商用自定义属性布局"
             add_row "提示" "$phy_hint"
             record_warn "未能从任何磁盘读取 SMART 通电时长/通电次数"
         fi

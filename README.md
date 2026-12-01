@@ -194,7 +194,7 @@ sudo bash /media/usb/collect_hw_info.sh -o "$OUT/hw.xls"
 - **出厂日期**：ATA / NVMe / SMART 标准里**没有**生产日期字段。FARM 是**希捷厂商私有码**（私有日志页 `0xA6`，跨厂商的 Device Statistics 日志 `0xB1` 里没有 Assembly Date），仅部分希捷盘可读 `Assembly Date (YYWW)` 原始值（需 smartctl ≥ 7.4；Exos 2018 年后基本支持，消费级看年份，USB 桥可能不透传），其余凭 SN 查厂商官网或看盘体标签。装配日期 ≠ 购买日期 ≠ 首次使用日期。
   **v5.24.2 起原始值原样写入、不做任何解读**：该私有码编码方式不统一，脚本不猜年周、不换算世纪、不做任何判断，读到什么写什么（如 `2602` 就显示 `2602`）。年周含义与准确生产日期以盘体标签 `DOM`（Date of Manufacture，精确到日）为准，标签始终比 FARM 权威。
 - **RAID 检测只看内核 / PCI 原文**：数据来源是 `/proc/mdstat`（Linux MD 软 RAID 内核状态）、`/sys/block/md*` 与 `slaves/` 目录名（MD 成员盘）、`/sys/bus/pci/devices/*/class`（PCI-SIG 定义的 `0x0104xx` = RAID bus controller）、`/sys/class/scsi_host/host*/proc_name`（存储控制器驱动名）。脚本**只做事实计数与原样回显，不推断阵列级别，也不把「未检测到」写成「没有 RAID」**。硬件 RAID 卡把成员盘隐藏成逻辑盘时内核看不到成员关系，需以 RAID 卡管理工具或 BIOS 为准；Btrfs / ZFS / LVM 软 RAID 不在此检测范围。不依赖 `mdadm` / `dmraid`，离线机也能采。
-- **虚拟机 / 云块存储**（如 Oracle BlockVolume）不提供物理通电计数器，属预期行为，Excel 会写明原因且**不计警告**。
+- **虚拟机 / 云块存储 / 硬件 RAID 卡逻辑盘不提供物理通电计数器**：虚拟机与云块存储（如 Oracle BlockVolume）由 `smart_detect_env` 识别；**v5.24.7 起**，第四节 RAID 检测扫到 PCI `class 0x0104` 控制器时，卡后的逻辑盘同样按预期行为处理——Excel 写「环境说明」（含判据原文、注明「未计入警告」）、保留「提示」行、日志降为 `[INFO]`，**不计警告**。判据是 PCI 事实计数，不按驱动名 / 型号推断；软 RAID（md）不算此列，物理盘读不到仍计警告。其余物理机读不到才计警告。
 - **驱动版本**：内核内置驱动常不声明 `version` 字段，显示「未提供」不是采集失败；形如 `name: xxx` 的 `modinfo` 字段行（来源未定案）也会被形态校验拦下，不会当成版本号。
 - **内存厂商不做自动识别**：v5.22.0 起删除旧版「模组型号前缀 → 中文品牌」推断（`KVR*`→金士顿、`M39*`→三星、JEDEC 厂商码映射），这一节只读 `dmidecode -t memory` 的 `Manufacturer` 原文——含 `0x802C` 这类厂商码也原样保留、不翻译、不映射成中文品牌。BIOS 没填或填 `Unknown` / `<BAD INDEX>` 时写「未提供（BIOS 未填）」，以内存条物理标签为准。与硬盘厂商/系列同一口径。
 - **内存 SN**：`dmidecode -t memory` 的 `Serial Number`，「内存条序列号 (SN)」行按插槽逐条列出（明细表第 6 列仍保留 `模组型号 / SN / Rank`）。BIOS 填 `00000000` / `<BAD INDEX>` 等占位值时归一为「—」并说明「以内存条标签为准」，不是脚本没采。
@@ -309,6 +309,11 @@ SMART 数据要发 `ioctl`（ATA PASS-THROUGH / NVMe Get Log Page），普通用
 **Q：某块盘显示「未提供」SN 或「未获取到」通电信息？**
 常见原因：USB 硬盘盒 / 硬件 RAID 卡不透传 SMART 命令、虚拟磁盘、非 root 运行。以盘体标签为准。
 
+**Q：机器插了硬件 RAID 卡，为什么通电信息是「未获取到」、现在还不报警告了？**
+v5.24.7 起这是**预期行为**：第四节检测到 PCI `class 0x0104` RAID 控制器（例如 `Broadcom / LSI MegaRAID SAS-3 3108`）时，卡把成员盘隐藏成逻辑盘 `sda`，逻辑盘不向内核暴露物理盘的 SMART ID 9 / ID 12 通电属性。脚本写「环境说明」注明判据与「未计入警告」，保留「提示」行，日志只打 `[INFO]`，**汇总不再出现「共发生 1 个警告」**——与虚拟机 / 云块存储同款，避免批量巡检里整台被标黄。v5.24.6 及以前仍会计 1 个警告。
+
+要拿真实物理盘信息，用 `smartctl -d megaraid,N -i /dev/sda`（`N` 从 0 起逐个试，按卡型号选通道）或进 RAID 卡管理工具 / BIOS 查看。**台账注意**：这类机器上报表里的 `sda` SN / 厂商是卡报出的**逻辑盘原文**，不是背后物理盘的，别直接当物理盘资产录。
+
 **Q：CentOS 6.7 会不会跑不起来？**
 它的内核 2.6.32 比其他机器老得多。铺开前先单跑一次 `./smartctl.amd64 --version`，能打印版本号即可；万一失败，只这台改用系统自带 smartctl 或内嵌探针，其余机器不受影响。
 
@@ -328,4 +333,4 @@ Excel XML Spreadsheet 2003 是纯 XML，Bash 直接拼字符串就能生成，�
 
 ---
 
-当前脚本版本：**v5.24.6**（随时可用 `./collect_hw_info.sh -v` 确认）
+当前脚本版本：**v5.24.7**（随时可用 `./collect_hw_info.sh -v` 确认）
