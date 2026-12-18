@@ -35,8 +35,23 @@
 | 银河麒麟桌面 V10 2101 / 2203 / 2303 | 飞腾 FT-2000/4、腾锐 D2000（`aarch64`） | `smartctl.aarch64` |
 | 银河麒麟服务器 V10 2303 / 2403 | 鲲鹏 920（`aarch64`） | `smartctl.aarch64` |
 | CentOS 6.7 / 7.6 | x86_64 | `smartctl.amd64` |
+| CopOS 2.0（CopAdd400 单向网闸，精简系统无 dmidecode/PCI ID 库） | x86_64 i7-7700 | `smartctl.amd64` |
 
 其他 Kylin / Ubuntu / Debian / CentOS / Fedora 等主流发行版同样可用；缺失命令会自动跳过，不中断导出。
+
+> **v5.24.8 补采**（针对上面这类固件/精简系统已提供、旧版漏采的信息，全部只读、按设备原文回显、不推断）：无 `dmidecode` 或 DMI 表只有占位值时，第一节主板 / BIOS 改读 `/sys/class/dmi/id`；lspci 因缺 PCI ID 库只剩 `Class 0300: Device VVVV:DDDD` 时 GPU 按 class 识别，不再误报「未检测到」；第四节 SMART 备注增固件版本与转速（`smartctl -i`）；第七节分区 LABEL 为空回退 PARTLABEL；第一节增时区与 NTP 状态。读不到一律写「未提供 / —」，不改变 6 列 / 七节结构。
+
+> **v5.24.9 修正内存条漏采**：`dmidecode` 未安装不再直接写「0 条」——内核把 SMBIOS 原始表导出到 `/sys/firmware/dmi/tables/DMI`，只要有自带 `python3` 即可解析 Type 17，得到内存条数量 / 容量 / 类型 / 速率 / 插槽 / 厂商原文 / SN，输出与 `dmidecode` 同格式后复用原有解析逻辑。**dmidecode 只是解析器，缺它不等于没有内存条信息**（CopOS 2.0 实测：4 条 Type 17 中 2 条 16GB DDR4）。没有 SMBIOS 表才按真实原因提示，不再笼统甩锅「虚拟机 / 非 root / ARM」。全部只读、按原文回显、不推断品牌，不改变 6 列 / 七节结构。
+
+> **v5.25.0 三项适配优化**（只读、按设备原文回显、不推断，不改变 6 列 / 七节）：① GPU 类型识别补 `ASPEED`（BMC 管理显示芯片，不再误归「其他/未识别」）；② 第四节 RAID 检测新增「判定小结」行——基于 MD 阵列数 / PCI 0x0104 控制器数的客观计数给出明确结论（单盘直连 / 见软件或硬件 RAID），保留原「检测原文」与「检测口径」行，并留 BIOS / RAID 卡管理工具确认出口；③ 网卡型号 lspci 查不到时的「未知」改为回显内核驱动名原文（如 SoC 板载 `stmmaceth`），标注「型号未提供」，不按驱动名推断具体型号。三台真机（x86 单向 / 国产单向 / 国产前后置）实测通过。
+
+> **v5.26.0 四项补强**（第一档优化 + 常用软件 + 接口/介质 + DDR 代数；全部只读、按设备原文回显、不推断，不改变 6 列 / 七节）：
+> ① **第一档优化**——第五节网卡新增「链路健康」表（`ethtool` 原文的链路 / 双工 / 协商速率 / 端口类型 / 支持模式，用于排查半双工、降速、未插线）；第四节 SMART 新增「寿命计数」表（NVMe 的 `Percentage Used` / `Available Spare` / `Critical Warning` / `Media and Data Integrity Errors`，SATA 的 `UDMA_CRC_Error_Count`，只回显不换算、不下健康结论）；第四节硬盘新增「接口 / 介质」表（SATA / SAS / NVMe / USB 等接口类型 + 机械 HDD / 固态 SSD，依据内核 `TRAN`/`ROTA` 与 smartctl `Rotation Rate` 原文）。
+> ② **第六节常用软件探测**：docker / docker-compose / java / javac / nginx / mysql(mariadb) / redis / php / python3 / node / go / git / gcc / tomcat 是否存在及版本，`command -v` + `--version` 原文，未安装写「未安装」，装了读不到写「已安装（版本未获取到）」；不联网、不安装、不猜版本。
+> ③ **机械/固态不再默认 SSD**：`ROTA` 读不到且设备未报转速时写「未提供」+ 原因，旧版一律当 SSD 是假设，已修正。
+> ④ **DDR 代数独立成行**：按 SMBIOS Type 原文归一（DDR3/4/5、LPDDR 等），不按速率/容量猜；sysfs 回退表补齐 DDR5 / LPDDR5 / HBM / MRDIMM 映射。
+
+> **v5.26.1 展示去冗余**（仅表格呈现，字段 / 数据 / 采集口径一律不变，不改变 6 列 / 七节）：① 第五节「链路健康」原独立表并入主表同一行——接口名、速率不再各写两遍，主表已有 sysfs 速率时自动省略 `ethtool` 速率（sysfs 读不到时仍由 `ethtool` 补位）；② 第四节「接口 / 介质」原独立表删除，接口与机械/固态只保留主表第 4 列一处，判定依据口径并入「采集说明」；③ 第三节「DDR 代数」并入「内存类型 / DDR 代数」一行；④ 全局 6 列列宽整体加宽约 25%（合计约 850→1220pt），长文本换行更少。SMART 寿命计数表字段与主表不同、不重复，予以保留。
 
 ---
 
@@ -175,10 +190,10 @@ sudo bash /media/usb/collect_hw_info.sh -o "$OUT/hw.xls"
 |---|---|
 | 一、基本信息与系统版本 | 主机名、采集时间、设备序列号；操作系统、架构、内核、BIOS、主板、制造商（原「二、系统版本信息」并入，两组行之间保留空行分隔） |
 | 二、CPU 信息 | 路数（单/双/多路）、每路核心、物理核心总数、SMT、NUMA、每颗插槽明细 |
-| 三、内存信息 | **厂商（DMI 原文，不推断）**、总容量、内存条数量、**「内存条序列号 (SN)」按插槽逐条汇总行**、类型、插槽容量合计、模组型号 / SN / Rank 明细（同规格合并标数量） |
-| 四、硬盘与 SMART 通电信息 | **厂商 / 系列（设备报告英文原文）** / 型号 / 类型·接口 / **SN 独立列**（不做品牌推断；含 NVMe / SATA SSD 六级 SN 回退，来源写在「采集说明」）；**RAID 检测**（`/proc/mdstat` 原文、sysfs MD 成员盘、PCI `class 0x0104` RAID 控制器、`scsi_host` 驱动名原文，只回显不推断）；同节续 **通电时长 / 通电次数 / 健康 / 温度**、出厂装配日期、SMART 后端来源与版本 |
-| 五、网卡信息 | MAC、型号、状态、速率、IP（已过滤虚拟接口） |
-| 六、GPU、驱动与软件版本 | 显示控制器 / NVIDIA 卡与驱动版本；**驱动与软件版本**：网卡 / 显示 / 存储 / USB 控制器驱动版本、固件版本、`sshd` 版本 |
+| 三、内存信息 | **厂商（DMI 原文，不推断）**、总容量、内存条数量、**「内存条序列号 (SN)」按插槽逐条汇总行**、**类型 / DDR 代数（并入一行，按 SMBIOS Type 原文归一）**、插槽容量合计、模组型号 / SN / Rank 明细（同规格合并标数量） |
+| 四、硬盘与 SMART 通电信息 | **厂商 / 系列（设备报告英文原文）** / 型号 / 接口 / 机械·固态 / **SN 独立列**（不做品牌推断；含 NVMe / SATA SSD 六级 SN 回退，来源写在「采集说明」）；接口与机械/固态只在此行给出，判定依据口径并入「采集说明」（内核 `TRAN`/`ROTA` 与 smartctl `Rotation Rate` 原文，读不到写「未提供」）；**RAID 检测**（`/proc/mdstat` 原文、sysfs MD 成员盘、PCI `class 0x0104` RAID 控制器、`scsi_host` 驱动名原文，只回显不推断）；同节续 **通电时长 / 通电次数 / 健康 / 温度**、**寿命计数**（NVMe 已用寿命/可用备用/严重警告/介质错误、SATA UDMA CRC，原文不换算）、出厂装配日期、SMART 后端来源与版本 |
+| 五、网卡信息 | 接口名 / MAC、型号、状态、速率、IP（已过滤虚拟接口）；每口同一行内续 **ethtool 原文链路健康**（链路 / 双工 / 端口 / 支持模式；速率已在上方给出不重复），不再单列重复的「链路健康」表 |
+| 六、GPU、驱动与软件版本 | 显示控制器 / NVIDIA 卡与驱动版本；**驱动与软件版本**：网卡 / 显示 / 存储 / USB 控制器驱动版本、固件版本、`sshd` 版本；v5.26.0 起续 **常用软件探测**（docker / java / tomcat / nginx / mysql / redis / php / python3 / node / go / git / gcc 等是否存在与版本，只读不联网） |
 | 七、硬盘分区与挂载信息 | 紧凑 6 列树形表（分区 / 大小 / 文件系统 / 挂载点 / 用量 / 标签·UUID），下方汇总压成两行 |
 | 七…（`-d` 时） | 每块盘一个「硬盘详细信息与性能测试」章节，从「七」起按 `-d` 顺序顺延（hdparm / dd / fio / ioping） |
 | 顺延（`-d` 时） | 分区与挂载表排在最后一块盘之后；单盘为「八」、双盘为「九」 |
@@ -195,6 +210,10 @@ sudo bash /media/usb/collect_hw_info.sh -o "$OUT/hw.xls"
   **v5.24.2 起原始值原样写入、不做任何解读**：该私有码编码方式不统一，脚本不猜年周、不换算世纪、不做任何判断，读到什么写什么（如 `2602` 就显示 `2602`）。年周含义与准确生产日期以盘体标签 `DOM`（Date of Manufacture，精确到日）为准，标签始终比 FARM 权威。
 - **RAID 检测只看内核 / PCI 原文**：数据来源是 `/proc/mdstat`（Linux MD 软 RAID 内核状态）、`/sys/block/md*` 与 `slaves/` 目录名（MD 成员盘）、`/sys/bus/pci/devices/*/class`（PCI-SIG 定义的 `0x0104xx` = RAID bus controller）、`/sys/class/scsi_host/host*/proc_name`（存储控制器驱动名）。脚本**只做事实计数与原样回显，不推断阵列级别，也不把「未检测到」写成「没有 RAID」**。硬件 RAID 卡把成员盘隐藏成逻辑盘时内核看不到成员关系，需以 RAID 卡管理工具或 BIOS 为准；Btrfs / ZFS / LVM 软 RAID 不在此检测范围。不依赖 `mdadm` / `dmraid`，离线机也能采。
 - **虚拟机 / 云块存储 / 硬件 RAID 卡逻辑盘不提供物理通电计数器**：虚拟机与云块存储（如 Oracle BlockVolume）由 `smart_detect_env` 识别；**v5.24.7 起**，第四节 RAID 检测扫到 PCI `class 0x0104` 控制器时，卡后的逻辑盘同样按预期行为处理——Excel 写「环境说明」（含判据原文、注明「未计入警告」）、保留「提示」行、日志降为 `[INFO]`，**不计警告**。判据是 PCI 事实计数，不按驱动名 / 型号推断；软 RAID（md）不算此列，物理盘读不到仍计警告。其余物理机读不到才计警告。
+- **接口 / 机械固态判定**（v5.26.0 起，v5.26.1 去重）：第四节硬盘表第 4 列给出「型号 / 接口 / 机械·固态」，判定依据口径并入「采集说明」，**不再另列独立「接口 / 介质」表**。接口取内核 `lsblk TRAN` 原文（`sata`→SATA、`sas`→SAS、`nvme`→NVMe、`usb`/`fc`/`iscsi`/`virtio` 原样归一）；机械/固态优先取 **smartctl `-i` 的 `Rotation Rate` 原文**（`Solid State Device`→SSD，`7200 rpm`→HDD），其次内核 `ROTA`（0=固态、1=机械）。**`ROTA` 读不到且设备未报转速时写「未提供」，不再默认 SSD**（旧版一律当 SSD 是假设，会把机械盘误标）。
+- **SMART 寿命计数**（v5.26.0 起）：第四节新增寿命计数表——NVMe 取 `smartctl -A` 的 `Percentage Used` / `Available Spare` / `Critical Warning` / `Media and Data Integrity Errors`，SATA 取 ATA 属性 `UDMA_CRC_Error_Count`（ID 199，线材/背板接触不良线索）。**只回显设备报告的值，不换算「剩余寿命 %」、不下健康结论**，读不到写「—」+ 原因；仅 `smartctl` 后端采集（原生 ioctl 探针不解析这些字段）。
+- **网卡链路健康**（v5.26.0 起，v5.26.1 并入主表）：第五节每个接口**同一行**内续 `ethtool` 原文的链路 / 双工 / 端口 / 支持模式；速率已在上方 sysfs 列给出，主表有值时自动省略 `ethtool` 速率以免重复，sysfs 读不到时才由 `ethtool` 补位。DOWN 口也照读（`Link detected: no`、`Duplex: Unknown` 是有价值的排查信息）。未装 `ethtool` 或全无数据时给一行说明，不把缺失当采集失败。
+- **常用软件探测**（v5.26.0 起）：第六节 `sshd` 之后按 `command -v` 判定 docker / docker-compose / java / javac / nginx / mysql(mariadb) / redis / php / python3 / node / go / git / gcc 是否安装，版本取 `--version` / `-version` / `-v` / `version` 的第一条含数字原文（过滤 `illegal option` / `usage:` / `error:` 等错误文本），`go` 走 `go version` 子命令；tomcat 另扫 `PATH` 与常见 `catalina.sh` 安装目录（含 `$CATALINA_HOME`）。未安装写「未安装」，装了读不到写「已安装（版本未获取到）」。**全程只读，不联网、不安装、不猜版本**。
 - **驱动版本**：内核内置驱动常不声明 `version` 字段，显示「未提供」不是采集失败；形如 `name: xxx` 的 `modinfo` 字段行（来源未定案）也会被形态校验拦下，不会当成版本号。
 - **内存厂商不做自动识别**：v5.22.0 起删除旧版「模组型号前缀 → 中文品牌」推断（`KVR*`→金士顿、`M39*`→三星、JEDEC 厂商码映射），这一节只读 `dmidecode -t memory` 的 `Manufacturer` 原文——含 `0x802C` 这类厂商码也原样保留、不翻译、不映射成中文品牌。BIOS 没填或填 `Unknown` / `<BAD INDEX>` 时写「未提供（BIOS 未填）」，以内存条物理标签为准。与硬盘厂商/系列同一口径。
 - **内存 SN**：`dmidecode -t memory` 的 `Serial Number`，「内存条序列号 (SN)」行按插槽逐条列出（明细表第 6 列仍保留 `模组型号 / SN / Rank`）。BIOS 填 `00000000` / `<BAD INDEX>` 等占位值时归一为「—」并说明「以内存条标签为准」，不是脚本没采。
@@ -318,7 +337,7 @@ v5.24.7 起这是**预期行为**：第四节检测到 PCI `class 0x0104` RAID �
 它的内核 2.6.32 比其他机器老得多。铺开前先单跑一次 `./smartctl.amd64 --version`，能打印版本号即可；万一失败，只这台改用系统自带 smartctl 或内嵌探针，其余机器不受影响。
 
 **Q：想加其他软件版本（nginx / openssl）怎么办？**
-在 `collect_driver_versions()` 末尾照 `sshd` 那行继续 `add_rowN`（六列对齐）即可，表格结构不用改。
+v5.26.0 起常见的 docker / java / tomcat / nginx / mysql / redis / php / python3 / node / go / git / gcc 已内置探测。再加别的：在 `collect_driver_versions()` 的软件段 `sw_specs` 里加一行 `显示名|候选命令名`（多个候选空格分隔），或照 `sshd` 那行继续 `add_rowN`（六列对齐）；表格结构不用改。`sw_probe()` 只做 `command -v` + 版本开关原文，别加重命令或联网逻辑。
 
 **Q：为什么输出是 `.xls` 不是 `.xlsx`？**
 Excel XML Spreadsheet 2003 是纯 XML，Bash 直接拼字符串就能生成，不需要任何库，也不需要目标机装 Python 的 Excel 模块。Excel / WPS / LibreOffice 都能直接打开。
@@ -333,4 +352,4 @@ Excel XML Spreadsheet 2003 是纯 XML，Bash 直接拼字符串就能生成，�
 
 ---
 
-当前脚本版本：**v5.24.7**（随时可用 `./collect_hw_info.sh -v` 确认）
+当前脚本版本：**v5.26.1**（随时可用 `./collect_hw_info.sh -v` 确认）

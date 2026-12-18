@@ -26,7 +26,7 @@
 # 注释约定：'# ====' 分章节，'# ----' 分小节，'#' 说明设计意图与已知坑。
 # =============================================================================
 
-SCRIPT_VERSION="5.24.7"
+SCRIPT_VERSION="5.26.1"
 SCRIPT_NAME=$(basename "$0")
 
 # ---- 硬盘性能测试配置 ----
@@ -210,23 +210,31 @@ ${SCRIPT_NAME} v${SCRIPT_VERSION} — 完整说明
       路数（单/双/多路）、每路核心、物理核心总数、SMT、NUMA、每颗插槽明细
   三、内存信息
       厂商（DMI 原文，不推断）、总容量、内存条数量、
-      「内存条序列号 (SN)」按插槽汇总行、类型、插槽容量合计、
-      模组型号 / SN / Rank 明细（同规格合并标数量）
+      「内存条序列号 (SN)」按插槽汇总行、类型 / DDR 代数（并入一行，按
+      SMBIOS Type 原文归一，不按速率猜）、插槽容量合计、模组型号 / SN / Rank 明细
   四、硬盘与 SMART 通电信息
-      厂商 / 系列（设备原文，不推断）/ 型号 / 类型·接口 / SN 独立列；
-      末尾「采集说明」写明 SN 与厂商来源；续 RAID 检测（/proc/mdstat 原文、
+      厂商 / 系列（设备原文，不推断）/ 型号 / 接口 / 机械·固态 / SN 独立列；
+      接口与机械固态只在这一行给出，判定依据口径并入末尾「采集说明」（内核
+      TRAN/ROTA 或 smartctl Rotation Rate 原文，未报告写「未提供」不按型号猜）；
+      「采集说明」同时写明 SN 与厂商来源；续 RAID 检测（/proc/mdstat 原文、
       sysfs MD 成员盘、PCI class 0x0104 RAID 控制器、scsi_host 驱动名原文，
       只回显不推断阵列级别）；同节续 SMART 通电时长 / 次数 / 健康 / 温度 /
+      寿命计数（NVMe Percentage Used / Available Spare / Critical Warning /
+      Media and Data Integrity Errors、SATA UDMA_CRC_Error_Count，原文不换算）/
       出厂装配日期，首部写明「SMART 后端程序」= 来源级别 + smartctl 版本 +
       路径，版本 < 7.4 时另给「后端能力」行
       RAID「未检测到」只表示内核 / PCI 未报告，不等于一定没组；硬件 RAID 卡
       把成员盘隐藏为逻辑盘时看不到成员关系；Btrfs / ZFS / LVM 不在检测范围
   五、网卡信息
-      MAC / 型号 / 状态 / 速率 / IP（已过滤 sit、ip6tnl、veth、CAN 总线等
-      虚拟或非以太网接口）
+      接口名 / MAC / 型号 / 状态 / 速率 / IP（已过滤 sit、ip6tnl、veth、CAN
+      总线等虚拟或非以太网接口）；每口同一行内续 ethtool 原文链路健康：
+      链路 / 双工 / 端口类型 / 支持模式（速率已在上方给出不重复），用于排查
+      半双工、降速、未插线；不再单列重复的链路健康表
   六、GPU、驱动与软件版本
       显示控制器 / NVIDIA 卡与驱动版本 + 网卡 / 显示 / 存储 / USB 控制器
-      驱动版本、固件版本、sshd 版本
+      驱动版本、固件版本、sshd 版本；续常用软件是否存在与版本（docker /
+      docker-compose / java / javac / nginx / mysql / redis / php / python3 /
+      node / go / git / gcc / tomcat，未安装写「未安装」，只读探测不联网）
   七、硬盘分区与挂载信息
       紧凑 6 列树形表 + 两行汇总
   带 -d 时：每块盘一个「硬盘详细信息与性能测试」章节，从「七」起按 -d
@@ -243,13 +251,18 @@ ${SCRIPT_NAME} v${SCRIPT_VERSION} — 完整说明
   其他 PCI：按 /sys/bus/pci/devices/*/class 分出显示 / 存储 / USB 控制器，
   不依赖 lspci -k（CentOS 6 老 pciutils 可能没有 -k）。内核内置驱动常不声明
   version 字段，此时显示「未提供」，不是采集失败。
-  软件版本：目前只有 sshd。注意 sshd -V 仅较新 OpenSSH 支持，老系统
-  （CentOS 6 的 5.3p1、Kylin V10 的 8.2p1）会报 illegal option，脚本依次
-  回退「服务端二进制版本串(grep -a)」→ ssh -V（同包客户端）→ rpm/dpkg 查询；
-  「来源」列写明实际用了哪一级。服务端二进制串比客户端版本号更准。
-  软件行（sshd）与驱动行共用六列：类型=软件、驱动模块/固件写「—」、
-  版本落在「驱动 / 软件版本」列、来源列附服务端路径。要加 nginx /
-  openssl 等，照 sshd 那行继续 add_rowN 即可，表格结构不用改。
+  sshd 版本：注意 sshd -V 仅较新 OpenSSH 支持，老系统（CentOS 6 的 5.3p1、
+  Kylin V10 的 8.2p1）会报 illegal option，脚本依次回退「服务端二进制版本串
+  (grep -a)」→ ssh -V（同包客户端）→ rpm/dpkg 查询；「来源」列写明用了哪一级。
+  服务端二进制串比客户端版本号更准。
+  v5.26.0 起常用软件探测：docker / docker-compose / java / javac / nginx /
+  mysql(mariadb) / redis-server / php / python3 / node(nodejs) / go / git / gcc
+  用 command -v 判定是否安装，版本取 --version / -version / -v / version 的
+  第一条含数字原文（过滤 illegal option / usage / error 等错误文本）；go version
+  走子命令。tomcat 额外扫 PATH 与常见 catalina.sh 安装目录（含 $CATALINA_HOME）。
+  装了但读不到版本写「已安装（版本未获取到）」，未安装写「未安装」——不联网、
+  不安装、不猜版本。软件行与驱动行共用六列：类型=软件、驱动模块/固件写「—」、
+  版本落在第 4 列、来源列附路径与取值命令。
 
 4. 硬盘 SN 与出厂日期
   SN 六级回退：① smartctl -i（与 SMART 后端解耦：旧版后端走内嵌探针时
@@ -310,6 +323,38 @@ ${SCRIPT_NAME} v${SCRIPT_VERSION} — 完整说明
   「提示」行、降为 [INFO]、不计警告），判据是 PCI 事实计数而非驱动名推断；
   报表另给 megaraid,N 专用通道与 RAID 卡管理工具的核对建议。软 RAID（md）
   不算此列，物理盘读不到仍计警告。
+  v5.24.8 起：补齐几类"固件 / 精简系统已提供但旧版漏采"的信息，全部只读、
+  按设备原文回显、不推断——① dmidecode 未安装或 DMI 表只有占位值时，第一节
+  主板 / BIOS 改读 /sys/class/dmi/id（sysfs），读不到仍写「未提供」；② lspci
+  输出因缺 PCI ID 库只剩 "Class 0300/0302: Device VVVV:DDDD" 时，GPU 按 class
+  识别并原文回显，不再误报「未检测到」；③ 第四节 SMART 表增列固件版本与转速
+  （取 smartctl -i，读不到写「—」）；④ 第七节分区标签列在文件系统 LABEL 为空
+  时回退到 PARTLABEL（GPT 分区名）；⑤ 第一节增时区与 NTP 同步状态。
+  v5.24.9 起：修正内存条漏采。dmidecode 未安装不再直接写「0 条」——内核把
+  SMBIOS 原始表导出到 /sys/firmware/dmi/tables/DMI，有自带 python3 即可解析
+  Type 17 得到内存条数量 / 容量 / 类型 / 速率 / 插槽 / 厂商原文 / SN，输出与
+  dmidecode 同格式后复用原有解析；没有 SMBIOS 表才按真实原因提示。dmidecode
+  只是解析器，缺它不等于没有内存条信息。全部只读、按原文回显、不推断品牌。
+  v5.25.0 起：三项适配优化，仍全部只读、按设备原文回显、不推断——① GPU 类型识别
+  补 ASPEED（lspci 原文含 ASPEED 时标为「ASPEED / BMC 管理显示芯片」，不再归入
+  「其他/未识别」）；② 第四节 RAID 检测新增「判定小结」行，基于 MD 阵列数 / PCI
+  0x0104 控制器数的客观计数给出明确结论（含「单盘直连 / 见软件或硬件 RAID」及
+  BIOS / 管理工具确认出口），原检测原文与检测口径各行不变；③ 网卡型号 lspci
+  查不到时的「未知」改为回显内核驱动名原文（如 SoC/板载 stmmaceth），标注
+  「型号未提供」，不按驱动名推断具体型号。
+  v5.26.0 起（四项，全部只读、原文回显、不推断、不改 6 列 / 七节）：
+  ① 第一档优化——网卡补 ethtool 链路健康表（链路 / 双工 / 协商速率 / 端口 /
+  支持模式）、SMART 补寿命计数表（NVMe 已用寿命 / 可用备用 / 严重警告 /
+  介质数据错误，SATA UDMA CRC 错误）、硬盘补接口与机械/固态判定表；
+  ② 第六节补常用软件是否存在与版本（docker / java / tomcat 等 15 类）；
+  ③ 第四节机械/固态不再在 ROTA 缺失时默认 SSD，改「未提供」+ 原因；
+  ④ 第三节 DDR 代数按 SMBIOS Type 原文归一独立成行，补 DDR5/LPDDR5 映射。
+  v5.26.1 起（展示去冗余，字段/数据不变）：① 网卡「链路健康」原独立表并入
+  主表同一行（接口名、速率不再各写两遍，ethtool 速率在主表已有 sysfs 速率时
+  自动省略）；② 硬盘「接口 / 介质」原独立表删除，接口与机械/固态只保留主表
+  第 4 列一处，判定依据口径并入「采集说明」；③ 内存「DDR 代数」并入「内存
+  类型 / DDR 代数」一行；④ 全局 6 列列宽整体加宽约 25%（约 850→1220pt），
+  长文本换行更少。SMART 寿命计数表字段与主表不同，不重复，予以保留。
   健康状态显示 OK 仅为设备自评，不代表有完整属性表。其余物理机读不到才计警告。
   脚本按 GNU coreutils / GNU grep / GNU sed 编写与验证；BusyBox 等精简
   环境未在支持范围内（其 grep 词边界、sed 换行处理与 GNU 存在差异）。
@@ -723,6 +768,28 @@ smart_get_temp() {
         [ -n "$temp" ] && temp="${temp}°C"
     fi
     echo "$temp"
+}
+
+# v5.26.0 第一档②：SMART 寿命 / 可靠性计数原文提取（不换算、不推断健康结论）。
+# 输入 smartctl -A 全文，输出一行紧凑串；只回显设备报告的值，缺失项写 —。
+# NVMe: Percentage Used / Available Spare / Critical Warning / Media and Data Integrity Errors
+# SATA: UDMA_CRC_Error_Count（ID 199，线材/背板不良线索；Current_Pending 已在 -d 段采集）
+smart_life_counters() {
+    local data="$1" out="" pu av cw md crc
+    # NVMe 字段是 "Key: value" 形式；注意 Available Spare 有 Threshold 同名前缀，
+    # 用行首精确匹配 + 冒号避免把 "Available Spare Threshold" 误取成备用值。
+    pu=$(echo "$data" | grep -iE '^[[:space:]]*Percentage Used:' | head -1 | cut -d: -f2- | trim)
+    av=$(echo "$data" | grep -iE '^[[:space:]]*Available Spare:[[:space:]]' | head -1 | cut -d: -f2- | trim)
+    cw=$(echo "$data" | grep -iE '^[[:space:]]*Critical Warning:' | head -1 | cut -d: -f2- | trim)
+    md=$(echo "$data" | grep -iE '^[[:space:]]*Media and Data Integrity Errors:' | head -1 | cut -d: -f2- | trim)
+    [ -n "$pu" ] && out="已用寿命 ${pu}"
+    [ -n "$av" ] && out="${out}${out:+, }可用备用 ${av}"
+    [ -n "$cw" ] && out="${out}${out:+, }严重警告 ${cw}"
+    [ -n "$md" ] && out="${out}${out:+, }介质数据错误 ${md}"
+    # SATA ATA 属性表：UDMA_CRC_Error_Count（smart_get_attr 已处理括号注释与 $NF）
+    crc=$(smart_get_attr "$data" "UDMA_CRC_Error_Count")
+    [ -n "$crc" ] && out="${out}${out:+, }UDMA CRC 错误 ${crc}"
+    echo "$out"
 }
 
 # =============================================================================
@@ -1712,6 +1779,48 @@ collect_os_info() {
         [ -n "$board_mfr" ]  && add_row "主板厂商" "$board_mfr"
         [ -n "$board_name" ] && add_row "主板型号" "$board_name"
     fi
+
+    # v5.24.8：dmidecode 缺失或 DMI 表只有占位值（如加固/精简系统只写了
+    # Type 0）时，从内核 sysfs 的 /sys/class/dmi/id/ 补主板 / BIOS。这些是
+    # 内核从固件读到的原文，与 dmidecode 同源；mem_clean 继续过滤 Default
+    # string / 00000000 等占位。仅在上面没写出对应行时补，避免重复。
+    local dmi_had_board=0
+    [ "$TOOL_DMIDECODE" -eq 1 ] && dmi_had_board=1
+    if [ -d /sys/class/dmi/id ]; then
+        local s_board_vendor s_board_name s_board_ver s_bios_vendor s_bios_ver s_bios_date
+        s_board_vendor=$(mem_clean "$(cat /sys/class/dmi/id/board_vendor 2>/dev/null | trim)")
+        s_board_name=$(mem_clean   "$(cat /sys/class/dmi/id/board_name 2>/dev/null | trim)")
+        s_board_ver=$(mem_clean    "$(cat /sys/class/dmi/id/board_version 2>/dev/null | trim)")
+        s_bios_vendor=$(mem_clean  "$(cat /sys/class/dmi/id/bios_vendor 2>/dev/null | trim)")
+        s_bios_ver=$(mem_clean     "$(cat /sys/class/dmi/id/bios_version 2>/dev/null | trim)")
+        s_bios_date=$(mem_clean    "$(cat /sys/class/dmi/id/bios_date 2>/dev/null | trim)")
+        # 没走 dmidecode 分支时才补，避免同一项写两行
+        if [ "$dmi_had_board" -eq 0 ]; then
+            [ -n "$s_board_vendor" ] && add_row "主板厂商" "$s_board_vendor"
+            [ -n "$s_board_name" ]   && add_row "主板型号" "$s_board_name"
+            [ -n "$s_board_ver" ]    && add_row "主板版本" "$s_board_ver"
+            [ -n "$s_bios_vendor" ]  && add_row "BIOS 厂商" "$s_bios_vendor"
+            [ -n "$s_bios_ver" ]     && add_row "BIOS 版本" "$s_bios_ver"
+            [ -n "$s_bios_date" ]    && add_row "BIOS 日期" "$s_bios_date"
+        fi
+    fi
+
+    # v5.24.8：时区与 NTP 同步状态（/etc/localtime 符号链接 + timedatectl；
+    # 精简系统无 timedatectl 时只写时区）。原文回显，不推断。
+    local tz="" ntp=""
+    if [ -L /etc/localtime ]; then
+        tz=$(readlink /etc/localtime 2>/dev/null | sed 's#.*/zoneinfo/##')
+    elif [ -r /etc/timezone ]; then
+        tz=$(cat /etc/timezone 2>/dev/null | trim)
+    fi
+    [ -z "$tz" ] && tz="未提供"
+    add_row "时区" "$tz"
+    if command -v timedatectl &>/dev/null; then
+        local td_sync td_ntp
+        td_ntp=$(timedatectl 2>/dev/null | sed -n 's/^[[:space:]]*NTP service:[[:space:]]*//p' | trim)
+        td_sync=$(timedatectl 2>/dev/null | sed -n 's/^[[:space:]]*System clock synchronized:[[:space:]]*//p' | trim)
+        [ -n "$td_ntp" ] && [ -n "$td_sync" ] && add_row "时间同步" "NTP ${td_ntp} / 系统时钟同步 ${td_sync}"
+    fi
 }
 
 # 从 "Key: value" 文本里取值（行首匹配、忽略大小写），供 lscpu / smartctl -i 复用
@@ -1909,6 +2018,118 @@ mem_clean() {
 
 # 内存：dmidecode -t memory；厂商只读 DMI Manufacturer 原文、不按型号前缀推断；
 # 同规格多条合并成一行标数量，坏值(<BAD INDEX>/00000000)归一为 —
+# 产出 dmidecode -t memory 风格的文本，供 collect_memory_info 的循环复用。
+# 优先用真正的 dmidecode；缺失时（精简系统常见）直接读内核导出的
+# /sys/firmware/dmi/tables/DMI 原始表，用自带 python3 解析 SMBIOS Type 17。
+# 关键事实：dmidecode 只是「解析器」，SMBIOS 表本身仍在 sysfs 里，内核
+# root 可读；没有 dmidecode ≠ 没有内存条信息。旧版在此直接写「0 条」是漏采。
+# 输出字段逐字对应 dmidecode：Locator / Manufacturer / Part Number /
+# Serial Number / Size / Type / Speed / Configured Memory Speed / Rank，
+# 不推断品牌、不翻译厂商码，读不到留空（由现有 mem_clean 归一）。
+dmi_memory_dump() {
+    if [ "$TOOL_DMIDECODE" -eq 1 ]; then
+        dmidecode -t memory 2>/dev/null
+        return
+    fi
+    [ ! -r /sys/firmware/dmi/tables/DMI ] && return 0
+    local py=""
+    for py in python3 python; do
+        command -v "$py" &>/dev/null && break
+        py=""
+    done
+    [ -z "$py" ] && return 0
+    "$py" - <<'PYEOF' 2>/dev/null
+import struct, sys
+try:
+    d = open('/sys/firmware/dmi/tables/DMI','rb').read()
+except Exception:
+    sys.exit(0)
+
+def strings_at(pos):
+    out=[]; i=pos
+    while i < len(d):
+        if d[i] == 0:
+            return out
+        j=i
+        while j < len(d) and d[j] != 0:
+            j += 1
+        out.append(d[i:j].decode('latin-1','replace'))
+        i=j+1
+    return out
+
+def sval(rec, st, off):
+    k=rec[off]
+    return st[k-1] if k and 1 <= k <= len(st) else ''
+
+form_map={1:'Other',2:'SIP',3:'Chip',4:'DIP',5:'ZIP',6:'SOJ',7:'SIMM',8:'DIMM',
+ 9:'TSOP',10:'PGA',11:'RIMM',12:'SODIMM',13:'SRIMM',14:'SMD',15:'SSMP',16:'QFP',
+ 17:'TQFP',18:'SOIC',19:'LCC',20:'PLCC',21:'BGA',22:'FPBGA',23:'LGA'}
+type_map={1:'Other',2:'DRAM',3:'DRAM (Sync)',4:'Cache DRAM',5:'EDO',6:'EDO Sync',
+ 7:'RAMBUS',8:'SDRAM',9:'SRAM',10:'RAM',11:'ROM',12:'FLASH',13:'EEPROM',14:'FEPROM',
+ 15:'EPROM',16:'CDRAM',17:'3DRAM',18:'SDRAM (Sync)',19:'SGRAM',20:'RDRAM',21:'DDR',
+ 22:'DDR2',23:'DDR2 FB-DIMM',24:'DDR3',25:'FBD2',26:'DDR4',27:'LPDDR',28:'LPDDR2',
+ 29:'LPDDR3',30:'LPDDR4',31:'Logical Non-Volatile Device',32:'HBM',33:'HBM2',
+ 34:'DDR5',35:'LPDDR5',36:'HBM3',37:'MRDIMM'}
+
+i=0
+while i+4 <= len(d):
+    t=d[i]; ln=d[i+1]
+    if ln < 4: break
+    fe=i+ln
+    j=fe
+    while j+1 < len(d) and not (d[j]==0 and d[j+1]==0):
+        j += 1
+    ni=j+2
+    if t == 17 and ln >= 0x1B:
+        rec=d[i:fe]; st=strings_at(fe)
+        size=struct.unpack_from('<H',rec,0x0C)[0]
+        ext=struct.unpack_from('<I',rec,0x1C)[0] if ln >= 0x20 else 0
+        speed=struct.unpack_from('<H',rec,0x15)[0]
+        conf=struct.unpack_from('<H',rec,0x20)[0] if ln >= 0x22 else 0
+        # 与 dmidecode 的 Size 行格式对齐，便于现有循环直接判定「No Module Installed」
+        if size == 0:
+            sz='No Module Installed'
+        elif size == 0xFFFF:
+            sz=('%d MB' % ext) if ext else 'Unknown'
+        elif size & 0x8000:
+            sz='%d KB' % (size & 0x7FFF)
+        else:
+            sz='%d MB' % size
+        mtype=rec[0x12]; form=rec[0x0E]
+        print('\tMemory Device')
+        print('\t\tLocator: %s' % sval(rec,st,0x10))
+        print('\t\tBank Locator: %s' % sval(rec,st,0x11))
+        print('\t\tManufacturer: %s' % sval(rec,st,0x17))
+        print('\t\tPart Number: %s' % sval(rec,st,0x1A))
+        print('\t\tSerial Number: %s' % sval(rec,st,0x18))
+        print('\t\tSize: %s' % sz)
+        print('\t\tType: %s' % type_map.get(mtype,'Unknown'))
+        print('\t\tForm Factor: %s' % form_map.get(form,'Unknown'))
+        print('\t\tSpeed: %s' % ('%d MT/s' % speed if speed else 'Unknown'))
+        print('\t\tConfigured Memory Speed: %s' % ('%d MT/s' % conf if conf else 'Unknown'))
+    i=ni
+PYEOF
+}
+
+# v5.26.0：从 DMI Type 原文归一出 DDR 代数，只做字符串归一、不按速率/容量猜。
+# 输入 Type 文本（如 DDR4 / LPDDR4 / DDR5），输出 DDR3/DDR4/DDR5 等代数标签。
+ddr_generation() {
+    local t="$1"
+    case "$t" in
+        *LPDDR5*)  echo "LPDDR5" ;;
+        *LPDDR4*)  echo "LPDDR4" ;;
+        *LPDDR3*)  echo "LPDDR3" ;;
+        *LPDDR2*)  echo "LPDDR2" ;;
+        *LPDDR*)   echo "LPDDR" ;;
+        *DDR5*)    echo "DDR5" ;;
+        *DDR4*)    echo "DDR4" ;;
+        *DDR3*)    echo "DDR3" ;;
+        *DDR2*)    echo "DDR2" ;;
+        *DDR*)     echo "DDR" ;;
+        *)         echo "" ;;
+    esac
+}
+
 collect_memory_info() {
     log_info "正在收集内存信息..."
     add_section "三、内存信息"
@@ -1930,9 +2151,14 @@ collect_memory_info() {
 
     local dimm_count=0
     local -a dloc=() dbrand=() dsize=() dtype=() dspeed=() dpart=() dsn=() drank=() dkey=()
-    if [ "$TOOL_DMIDECODE" -eq 1 ]; then
+    # v5.24.9：dmidecode 缺失不再直接放弃。内核把 SMBIOS 表导出到 sysfs，
+    # root 可读；有表就能解析出内存条明细，dmidecode 只是解析器之一。
+    local _dmi_src=0
+    [ "$TOOL_DMIDECODE" -eq 1 ] && _dmi_src=1
+    [ "$_dmi_src" -eq 0 ] && [ -r /sys/firmware/dmi/tables/DMI ] && _dmi_src=1
+    if [ "$_dmi_src" -eq 1 ]; then
         # 末尾补一个假的 "Memory Device" 头，让循环统一冲刷最后一根内存
-        local slots; slots=$(dmidecode -t memory 2>/dev/null; printf '\nMemory Device\n')
+        local slots; slots=$(dmi_memory_dump; printf '\nMemory Device\n')
         if [ -n "$slots" ]; then
             local in_slot=0 loc="" manu="" part="" sn="" size="" type="" speed="" conf="" rank=""
             while IFS= read -r line; do
@@ -1997,7 +2223,7 @@ collect_memory_info() {
             mem_sn_list="${mem_sn_list}${mem_sn_list:+; }${dloc[$mi]}=${dsn[$mi]}"
         done
         if [ "$mem_sn_ok" -gt 0 ]; then
-            add_row "内存条序列号 (SN)" "${mem_sn_list}（${mem_sn_ok}/${dimm_count} 条有效，dmidecode -t memory）"
+            add_row "内存条序列号 (SN)" "${mem_sn_list}（${mem_sn_ok}/${dimm_count} 条有效，DMI 原文）"
         else
             add_row "内存条序列号 (SN)" "—（BIOS/SMBIOS 未提供模组 SN，以内存条标签为准）"
         fi
@@ -2025,7 +2251,19 @@ collect_memory_info() {
         add_row "内存厂商（DMI 原文）" "${brands:-未提供（BIOS 未填）}"
         printf '%s\n' "${dbrand[@]}" | grep -q '未提供' \
             && add_row "厂商说明" "BIOS/SMBIOS 未填 Manufacturer，按原文直出为「未提供」；不按型号推断，以内存条标签为准"
-        add_row "内存类型" "${types:-未知}"
+        # v5.26.1：DDR 代数并入「内存类型」一行，不再单独重复列出。
+        # 同一 DMI Type 既决定「类型」也决定「代数」，只归一展示一次，不按速率/容量猜测。
+        local gens="" t g dup
+        for t in "${dtype[@]}"; do
+            g=$(ddr_generation "$t")
+            [ -z "$g" ] && continue
+            dup=0
+            local ge; for ge in $gens; do [ "$ge" = "$g" ] && dup=1; done
+            [ "$dup" -eq 0 ] && gens="${gens}${gens:+, }${g}"
+        done
+        local memtype="${gens:-${types:-未知}}"
+        [ -n "$gens" ] && memtype="${memtype}（DDR 代数按 SMBIOS Type 原文归一，未从速率/容量推断）"
+        add_row "内存类型 / DDR 代数" "$memtype"
         [ "$total_mb" -gt 0 ] && add_row "插槽容量合计" "$((total_mb / 1024)) GiB（按 DMI 累加 ${total_mb} MB）"
 
         # 完全相同的内存条折叠成一行标「数量」，不再出现两行一模一样的内容
@@ -2066,7 +2304,12 @@ collect_memory_info() {
                      "${opart[$j]} / SN ${osn[$j]} / Rank ${orank[$j]}"
         done
     else
-        add_row "内存插槽明细" "dmidecode 未提供内存条信息（虚拟机 / 非 root / ARM 平台无 SMBIOS 内存表）"
+        # v5.24.9：区分两种真实原因，不再笼统甩锅「虚拟机/非root/ARM」
+        if [ -r /sys/firmware/dmi/tables/DMI ]; then
+            add_row "内存插槽明细" "SMBIOS 表可读，但未报告已安装的内存条（Type 17 记录为空或 size=0，以物理标签为准）"
+        else
+            add_row "内存插槽明细" "无可用 SMBIOS 数据源（dmidecode 未安装且 sysfs 表不可读；非 root / 部分 ARM 平台如此），无法读取内存条明细"
+        fi
     fi
 }
 
@@ -2269,12 +2512,59 @@ get_disk_serial() {
     fi
 }
 
+# 硬盘接口 / 机械固态判定：只回显内核与 smartctl 报告的事实，不猜品牌。
+# 输入：$1=盘名  $2=lsblk TRAN 原文  $3=lsblk ROTA(0/1)
+# 输出三行：接口 | 机械/固态 | 判定依据（原文）
+# 关键修正：旧版 rota 读不到就默认 SSD，是假设；这里改为「未提供」，不臆断。
+disk_iface_media() {
+    local name="$1" tran="${2:-}" rota="${3:-}"
+    local iface="" media="" basis="" tl rr=""
+    tl=$(echo "$tran" | tr '[:upper:]' '[:lower:]')
+    case "$tl" in
+        sata)   iface="SATA" ;;
+        sas)    iface="SAS" ;;
+        nvme)   iface="NVMe" ;;
+        usb)    iface="USB" ;;
+        fc)     iface="FC" ;;
+        iscsi)  iface="iSCSI" ;;
+        virtio) iface="VirtIO" ;;
+        ""|-)   iface="未提供" ;;
+        *)      iface="$tran" ;;
+    esac
+    if [ -n "$tran" ] && [ "$tran" != "-" ]; then
+        basis="lsblk TRAN=${tran}"
+    else
+        basis="lsblk 未报 TRAN"
+    fi
+    # 介质优先级：smartctl Rotation Rate 原文 > 内核 ROTA > NVMe 协议 > 未提供。
+    # "Solid State Device" / "N rpm" 都是设备自报原文，不是推断。
+    if [ -n "${SMARTCTL_BIN:-}" ] && [ -b "/dev/${name}" ]; then
+        rr=$("$SMARTCTL_BIN" -i "/dev/${name}" 2>/dev/null \
+             | grep -i '^[[:space:]]*Rotation Rate:' | head -1 | cut -d: -f2- | trim)
+    fi
+    if echo "$rr" | grep -qi 'Solid State Device'; then
+        media="固态硬盘 (SSD)"; basis="${basis}；smartctl Rotation Rate=${rr}"
+    elif echo "$rr" | grep -qiE '[0-9]+[[:space:]]*rpm'; then
+        media="机械硬盘 (HDD)"; basis="${basis}；smartctl Rotation Rate=${rr}"
+    elif [ "$rota" = "1" ]; then
+        media="机械硬盘 (HDD)"; basis="${basis}；lsblk ROTA=1"
+    elif [ "$rota" = "0" ]; then
+        media="固态硬盘 (SSD)"; basis="${basis}；lsblk ROTA=0"
+    elif [ "$tl" = "nvme" ]; then
+        media="固态硬盘 (SSD)"; basis="${basis}；TRAN=nvme（NVMe 为闪存协议）"
+    else
+        media="未提供"; basis="${basis}；内核未报 ROTA，设备未报转速"
+    fi
+    printf '%s|%s|%s\n' "$iface" "$media" "$basis"
+}
+
 # 硬盘：lsblk 枚举物理盘；厂商/系列取设备原文（不推断品牌）；SN 六级回退。
+# v5.26.0 起：第四列补「接口（SATA/SAS/NVMe…）/ 机械或固态」，另单独成表列判定依据。
 # 末尾「采集说明」一行汇总 SN 来源、厂商信息来源与存储控制器
 collect_disk_info() {
     log_info "正在收集硬盘信息..."
     add_section "四、硬盘与 SMART 通电信息"
-    add_hdrN "盘符" "大小" "厂商 / 系列（设备原文）" "型号 / 类型 / 接口" "序列号 (SN)"
+    add_hdrN "盘符" "大小" "厂商 / 系列（设备原文）" "型号 / 接口 / 机械·固态" "序列号 (SN)"
 
     local disk_found=0 sn_sources="" ident_sources=""
     if [ "$TOOL_LSBLK" -eq 1 ]; then
@@ -2353,11 +2643,13 @@ collect_disk_info() {
                     ""|loop*|ram*|zram*|sr*|fd*|dm-*|md*|nbd*|pmem*) continue ;;
                 esac
                 disk_found=1
-                local dtype="SSD"; [ "$rota" = "1" ] && dtype="HDD"
+                # v5.26.0：接口 / 介质交给 disk_iface_media（原文判定，rota 缺失不再默认 SSD）
+                local im iface_l media_l basis_l
+                im=$(disk_iface_media "$name" "$tran" "$rota")
+                IFS='|' read -r iface_l media_l basis_l <<< "$im"
                 local parts_raw=""
                 [ -f "/sys/block/${name}/device/vendor" ] && parts_raw=$(cat "/sys/block/${name}/device/vendor" 2>/dev/null | trim)
-                local detail="${model:-未知} / ${dtype}"
-                [ -n "$tran" ] && [ "$tran" != "-" ] && detail="${detail} / ${tran}"
+                local detail="${model:-未知} / ${iface_l} / ${media_l}"
 
                 # 厂商 / 系列统一取设备报告原文，不做任何品牌规则推断
                 local gi vtext ftext isrc vendor_col
@@ -2409,16 +2701,27 @@ collect_disk_info() {
                     [ "$vendor2" = "—" ] && vendor2="$f2" || vendor2="${vendor2} · ${f2}"
                 fi
                 ident_sources="${ident_sources}${ident_sources:+; }${d}=${h2}"
-                add_rowN "$d" "${sz:-未知}" "$vendor2" "型号未提供（无 lsblk） / 类型未知" "$sn"
+                local im2 i2 m2 b2
+                im2=$(disk_iface_media "$d" "" "")
+                IFS='|' read -r i2 m2 b2 <<< "$im2"
+                add_rowN "$d" "${sz:-未知}" "$vendor2" "型号未提供（无 lsblk） / ${i2} / ${m2}" "$sn"
             done
         fi
     fi
     [ "$disk_found" -eq 0 ] && add_rowN "未检测到磁盘" "" "" "" ""
+
+    # v5.26.1：接口 / 介质不再独立成表——主表第 4 列已是「型号 / 接口 / 机械·固态」，
+    # 逐盘重复一遍既长又冗余。判定依据（内核 TRAN/ROTA 与 smartctl Rotation Rate
+    # 原文）改并入下方「采集说明」一行，信息不丢、表格更短。
+
     # 来源注脚合并成一行；只有一块盘时去掉 "sda=" 这种多余前缀。
     local sn_note="${sn_sources:-未检测到磁盘}" id_note="${ident_sources:-未检测到磁盘}"
     if ! echo "$sn_sources" | grep -q ';'; then sn_note="${sn_note#*=}"; fi
     if ! echo "$ident_sources" | grep -q ';'; then id_note="${id_note#*=}"; fi
     local disk_notes="SN: ${sn_note}；厂商/系列: ${id_note}（设备报告英文原文，未做品牌推断；以盘体标签为准）"
+    # v5.26.1：原「接口 / 介质」独立表已并入主表第 4 列，判定依据口径并入此说明行：
+    # 只回显内核 TRAN/ROTA 与 smartctl Rotation Rate 原文，读不到写「未提供」，不按型号猜测。
+    disk_notes="${disk_notes}；接口 / 介质: 接口取 lsblk TRAN 原文，机械/固态取 smartctl Rotation Rate 或内核 ROTA（0=固态、1=机械），未报告写「未提供」，不按型号猜测"
     if [ "$TOOL_LSPCI" -eq 1 ]; then
         local ctrls; ctrls=$(lspci 2>/dev/null | grep -iE 'SATA|AHCI|NVMe|SAS' | head -5 \
             | sed -e 's/^[0-9a-f:.]* //' \
@@ -2515,6 +2818,22 @@ collect_raid_info() {
     fi
 
     add_row "RAID 检测（内核 / PCI 原文）" "$summary"
+
+    # 客观判定小结：基于上面的事实计数（MD 阵列数 / PCI 0x0104 控制器数）给出
+    # 清晰结论，回应「到底做没做 RAID」；限定词是「内核/PCI 原文可见范围」，
+    # 不替硬件 RAID 卡隐藏成员盘的情形下绝对结论，末尾留 BIOS/管理工具确认出口。
+    local verdict="基于内核 / PCI 原文检测："
+    if [ "$md_count" -eq 0 ] && [ "$pci_count" -eq 0 ]; then
+        verdict="${verdict}未见软件 RAID（MD 阵列 0 个）或硬件 RAID 卡（PCI 0x0104 控制器 0 个）特征；操作系统可见范围内未检测到 RAID，判断为单盘直连。如需 100% 确认请查 BIOS / RAID 卡管理界面"
+    elif [ "$md_count" -gt 0 ] && [ "$pci_count" -eq 0 ]; then
+        verdict="${verdict}检测到 ${md_count} 个内核 MD 软件 RAID 阵列（成员见上）；未见 PCI 硬件 RAID 卡"
+    elif [ "$md_count" -eq 0 ] && [ "$pci_count" -gt 0 ]; then
+        verdict="${verdict}检测到 ${pci_count} 个 PCI 硬件 RAID 控制器（其后的逻辑盘可能看不到成员盘关系，见上）；未见内核 MD 软件 RAID"
+    else
+        verdict="${verdict}检测到 ${md_count} 个内核 MD 软件 RAID 阵列与 ${pci_count} 个 PCI 硬件 RAID 控制器（明细见上）"
+    fi
+    add_row "RAID 判定小结" "$verdict"
+
     if [ -n "$mdstat_line" ]; then
         add_row "RAID · /proc/mdstat 原文" "$mdstat_line"
     else
@@ -2617,8 +2936,41 @@ collect_smart_info() {
         fi
         [ -z "$extra" ] && extra="未获取到（可能需要 root 权限）"
 
+        # v5.24.8：固件版本 / 转速取 smartctl -i 原文（仅 smartctl 后端，
+        # 且设备节点存在时），读不到写「—」，不推断。并入备注列，列数不变。
+        if [ "$SMART_BACKEND" = "smartctl" ] && [ -n "${SMARTCTL_BIN:-}" ]; then
+            local ident fw rot=""
+            ident=$("$SMARTCTL_BIN" -i "$disk_path" 2>/dev/null)
+            fw=$(echo "$ident" | grep -i 'Firmware Version' | head -1 | cut -d: -f2- | trim)
+            rot=$(echo "$ident" | grep -i 'Rotation Rate' | head -1 | cut -d: -f2- | trim)
+            if [ -n "$fw" ] || [ -n "${rot:-}" ]; then
+                extra="${extra}｜固件 ${fw:-—} / 转速 ${rot:-—}"
+            fi
+        fi
+
         add_table_row "$name" "$life" "$extra"
     done
+
+    # v5.26.0 第一档②：NVMe 寿命 / SATA UDMA CRC 计数独立成表。
+    # 只在 smartctl 后端下采（原生 ioctl 探针不解析这些字段）；全部原文回显，
+    # 不换算「剩余寿命百分比」、不下健康结论，读不到写「—」+ 原因。
+    if [ "$SMART_BACKEND" = "smartctl" ] && [ -n "${SMARTCTL_BIN:-}" ]; then
+        add_blank
+        add_subheader "盘符（寿命计数）" "NVMe 寿命 / SATA CRC（设备原文）" "说明"
+        for name in $devs; do
+            [ -z "${name// /}" ] && continue
+            disk_path="/dev/${name}"
+            [ -b "$disk_path" ] || continue
+            local life_a lc=""
+            life_a=$("$SMARTCTL_BIN" -A "$disk_path" 2>/dev/null)
+            lc=$(smart_life_counters "$life_a")
+            if [ -n "$lc" ]; then
+                add_table_row "$name" "$lc" "NVMe SMART/Health 日志与 ATA 属性原文，未做换算"
+            else
+                add_table_row "$name" "—" "设备未报告 NVMe 寿命字段 / ATA UDMA CRC 属性"
+            fi
+        done
+    fi
 
     # ---- 出厂 / 装配日期（固件提供时才有，没有标准字段）----
     add_blank
@@ -2701,14 +3053,47 @@ short_pci_desc() {
         -e 's/  */ /g' | trim
 }
 
+# v5.26.0 第一档①：ethtool 链路健康原文（Duplex / Link detected / Supported modes）。
+# 隐性故障（半双工、协商速率降级、口 down）排查价值高；只读、按原文回显，不推断。
+# v5.26.1：可选第二参 skip_speed——主表已有 sysfs 速率时省略 ethtool 速率，避免重复；
+# sysfs 读不到速率（写「—」）时仍保留 ethtool 速率补位。
+# 输出一行紧凑串；ethtool 缺失或不支持时返回空，由调用方写「未提供」。
+nic_link_health() {
+    local iface="$1" skip_speed="${2:-}" ei="" duplex link ports modes speed
+    command -v ethtool &>/dev/null || return 0
+    ei=$(ethtool "$iface" 2>/dev/null) || return 0
+    [ -z "$ei" ] && return 0
+    duplex=$(echo "$ei" | sed -n 's/^[[:space:]]*Duplex:[[:space:]]*//p' | head -1 | trim)
+    link=$(echo "$ei"   | sed -n 's/^[[:space:]]*Link detected:[[:space:]]*//p' | head -1 | trim)
+    ports=$(echo "$ei"  | sed -n 's/^[[:space:]]*Port:[[:space:]]*//p' | head -1 | trim)
+    speed=$(echo "$ei"  | sed -n 's/^[[:space:]]*Speed:[[:space:]]*//p' | head -1 | trim)
+    # Supported link modes 可能多行：只取该标题后的连续模式行（遇到下一处 "xxx:" 即停），
+    # 再按 [0-9]+base.../... 提取并去重。旧版用 /Supported link modes:/,/Supported ports:/ 区间，
+    # 而 ethtool 的 "Supported ports:" 在前面，区间不闭合 → 把整段输出都吞进来。
+    modes=$(echo "$ei" | awk '
+        /Supported link modes:/ { grab=1; next }
+        grab && /:/ { exit }
+        grab { print }
+    ' | grep -oE '[0-9]+base[A-Za-z]*/[A-Za-z]+' | awk '!seen[$0]++' | tr '\n' ' ' | trim)
+    local out=""
+    [ -n "$link" ]   && out="链路 ${link}"
+    [ -n "$duplex" ] && out="${out}${out:+, }双工 ${duplex}"
+    [ -n "$speed" ]  && [ "$skip_speed" != "skip_speed" ] && out="${out}${out:+, }速率 ${speed}"
+    [ -n "$ports" ]  && out="${out}${out:+, }端口 ${ports}"
+    [ -n "$modes" ]  && out="${out}${out:+, }支持模式 ${modes}"
+    echo "$out"
+}
+
 # 网卡：ip link/addr + lspci；过滤 sit/ip6tnl/veth/lo 等虚拟接口。
 # DOWN 口速率写「—」而非「未知」（未插线本就读不到，不是采集失败）
 collect_network_info() {
     log_info "正在收集网卡信息..."
     add_section "五、网卡信息"
-    add_subheader "接口名" "MAC 地址" "型号 / 状态 / 速率 / IP"
+    # v5.26.1：原「链路健康」独立表并入主表同一行——接口名、速率不再各写两遍。
+    # 第三列跨 3~6 列（新列宽合计约 850pt），型号/状态/速率/IP + 链路健康原文同格呈现。
+    add_subheader "接口名" "MAC 地址" "型号 / 状态 / 速率 / IP ｜ 链路健康（ethtool 原文）"
 
-    local iface_found=0
+    local iface_found=0 lh_rows=0
     if [ "$TOOL_IP" -eq 1 ]; then
         local ifaces; ifaces=$(ip link show 2>/dev/null | grep -E '^[0-9]+:' | grep -v 'lo:' | awk -F': ' '{print $2}' | cut -d'@' -f1 | awk '{print $1}')
         if [ -n "$ifaces" ]; then
@@ -2749,8 +3134,28 @@ collect_network_info() {
                             | grep -oE '[0-9a-fA-F]{4}:[0-9a-fA-F]{4}' | head -1)
                         [ -n "$pid" ] && model="未识别 PCI 设备 (${pid})" ;;
                 esac
-                [ -z "$model" ] && model="未知"
-                add_table_row "$iface" "$mac" "${model} / ${state:-未知} / ${speed} / ${ip_addr}"
+                if [ -z "$model" ]; then
+                    # 非标准 PCI / SoC 集成网卡（如飞腾板载 stmmaceth）：/sys/class/net/X/device
+                    # 指向 platform 设备而非 PCI 地址，lspci 查不到型号。不推断型号，只把内核
+                    # 导出的驱动名原文列出，并明确标注「型号未提供」，避免「未知」被误读成采集失败。
+                    local drv=""
+                    local drv_link="/sys/class/net/${iface}/device/driver"
+                    if [ -e "$drv_link" ] || [ -L "$drv_link" ]; then
+                        drv=$(basename "$(readlink -f "$drv_link" 2>/dev/null)" 2>/dev/null)
+                    fi
+                    [ -z "$drv" ] && drv=$(sed -n 's/^DRIVER=//p' "/sys/class/net/${iface}/device/uevent" 2>/dev/null | head -1 | tr -d '\r\n')
+                    if [ -n "$drv" ]; then
+                        model="型号未提供（SoC/板载，内核驱动原文: ${drv}）"
+                    else
+                        model="未知"
+                    fi
+                fi
+                # v5.26.1：链路健康并入同一格；速率已在上方 sysfs 列给出，跳过 ethtool 速率避免重复
+                local lh=""; lh=$(nic_link_health "$iface" skip_speed)
+                [ -n "$lh" ] && lh_rows=$((lh_rows + 1))
+                local detail="${model} / ${state:-未知} / ${speed} / ${ip_addr}"
+                [ -n "$lh" ] && detail="${detail} ｜ ${lh}"
+                add_table_row "$iface" "$mac" "$detail"
             done <<< "$ifaces"
         fi
     else
@@ -2761,11 +3166,22 @@ collect_network_info() {
                 iface_found=1
                 local mac2=""
                 [ -f "/sys/class/net/${iface}/address" ] && mac2=$(cat "/sys/class/net/${iface}/address" 2>/dev/null)
-                add_table_row "$iface" "${mac2:-无}" "-"
+                local lh2=""; lh2=$(nic_link_health "$iface" skip_speed)
+                [ -n "$lh2" ] && lh_rows=$((lh_rows + 1))
+                add_table_row "$iface" "${mac2:-无}" "- ｜ ${lh2:-链路健康未提供}"
             done
         fi
     fi
     [ "$iface_found" -eq 0 ] && add_table_row "未检测到网卡接口" "" ""
+
+    # v5.26.1：链路健康无数据时给一行说明，替代原先逐口重复的「ethtool 原文」行。
+    if [ "$iface_found" -gt 0 ] && [ "$lh_rows" -eq 0 ]; then
+        if command -v ethtool &>/dev/null; then
+            add_row "链路健康说明" "ethtool 存在但未返回链路字段（接口可能被管理口独占或驱动不支持），详情列未追加链路信息"
+        else
+            add_row "链路健康说明" "未安装 ethtool，无法读取链路 / 双工 / 端口 / 支持模式（只读采集，不联网安装）"
+        fi
+    fi
 }
 
 # GPU：lspci 显示控制器 + nvidia-smi。nvidia-smi 的英文错误文本不是数据行，
@@ -2828,6 +3244,13 @@ collect_gpu_info() {
     # ---- 通过 lspci 检测 GPU（排除已由 nvidia-smi 报告的设备） ----
     if [ "$TOOL_LSPCI" -eq 1 ]; then
         local gpus; gpus=$(lspci 2>/dev/null | grep -iE 'VGA|3D|Display')
+        # v5.24.8：精简系统缺 PCI ID 数据库时，lspci 只输出
+        # "00:02.0 Class 0300: Device 8086:5912 (rev 04)"，没有 VGA/3D/Display
+        # 字样，旧版会误报「未检测到 GPU」。class 0300=VGA、0302=3D 控制器，
+        # 按 class code 原文识别（不推断厂商 / 型号），描述保持 lspci 原文。
+        if [ -z "$gpus" ]; then
+            gpus=$(lspci 2>/dev/null | grep -iE 'Class 0(300|302)[^:]*:')
+        fi
         if [ -n "$gpus" ]; then
             while IFS= read -r line; do
                 [ -z "$line" ] && continue
@@ -2850,6 +3273,9 @@ collect_gpu_info() {
                 echo "$gpu_desc" | grep -qiE "(^|[^A-Za-z0-9])(Intel)([^A-Za-z0-9]|$)" && gpu_type="Intel"
                 echo "$gpu_desc" | grep -qiE "Phytium|飞腾|X100|DC Controller" && gpu_type="飞腾/国产显示控制器"
                 echo "$gpu_desc" | grep -qiE "Loongson|兆芯|海光|景嘉微|JM9|摩尔|芯瞳|格兰菲" && gpu_type="国产 GPU"
+                # ASPEED 是服务器 BMC 板载显示芯片，lspci 原文常为 "ASPEED Graphics Family"，
+                # 不属上面任何一类，旧版归入「其他/未识别」。按厂商原文识别为 BMC 管理显示控制器。
+                echo "$gpu_desc" | grep -qiE "(^|[^A-Za-z0-9])(ASPEED)([^A-Za-z0-9]|$)" && gpu_type="ASPEED / BMC 管理显示芯片"
 
                 add_row "GPU (${pci_addr})" "${gpu_type} · $(short_pci_desc "$gpu_desc")"
             done <<< "$gpus"
@@ -3013,6 +3439,38 @@ merge_pci_records() {
     '
 }
 
+# v5.26.0：常用软件探测（是否存在 + 版本），只读、不联网、不安装。
+# 参数：$1 显示名；$2.. 候选命令名（取第一个 command -v 命中的）。
+# 返回一行 "版本|路径|来源"：未安装写「未安装」，装了但版本读不到写「已安装（版本未获取到）」。
+sw_probe() {
+    local label="$1"; shift
+    local bin path="" out="" line="" src="" flag
+    for bin in "$@"; do
+        path=$(command -v "$bin" 2>/dev/null | head -1)
+        [ -n "$path" ] && break
+    done
+    if [ -z "$path" ]; then
+        printf '未安装|—|command -v 未找到 %s\n' "$label"
+        return 0
+    fi
+    for flag in '--version' '-version' '-v' 'version'; do
+        out=$("$path" "$flag" 2>&1 | head -5)
+        line=$(echo "$out" | grep -E '[0-9]' \
+               | grep -viE 'illegal|invalid|unrecognized|unknown option|usage:|not found|cannot open|error:' \
+               | head -1 | trim)
+        [ -n "$line" ] && { src="$bin $flag"; break; }
+    done
+    # go version 需要子命令（go --version 无输出）
+    if [ -z "$line" ] && [ "$label" = "go" ]; then
+        out=$("$path" version 2>&1 | head -3)
+        line=$(echo "$out" | grep -E '[0-9]' | head -1 | trim)
+        src="$bin version"
+    fi
+    [ -n "$line" ] && line=$(echo "$line" | cut -c1-120)
+    [ -z "$line" ] && line="已安装（版本未获取到）"
+    printf '%s|%s|%s\n' "$line" "$path" "$src"
+}
+
 collect_driver_versions() {
     log_info "正在收集驱动与软件版本..."
     add_hdrN "设备 / 接口" "类型" "驱动模块" "驱动 / 软件版本" "固件版本" "来源"
@@ -3114,6 +3572,59 @@ collect_driver_versions() {
     fi
     add_rowN "sshd (SSH 服务端)" "软件" "—" "${sver:-未提供}" "—" "${sshd_src_cell}"
     rows=$((rows + 1))
+
+    # ---- v5.26.0：常用软件是否存在 + 版本（全部只读原文，读不到写「未安装/未提供」） ----
+    # 每行六列与驱动表对齐：软件名 | 类型=软件 | — | 版本 | — | 来源（路径 + 取版本的命令）
+    local sw_info sw_ver sw_path sw_src swp
+    # 常规工具：command -v 命中即视为已安装，版本取 --version/-version/-v 原文
+    local sw_specs="
+docker|docker
+docker-compose|docker-compose
+java|java
+javac|javac
+nginx|nginx
+mysql|mysql mariadb
+redis|redis-server
+php|php
+python3|python3
+node|node nodejs
+go|go
+git|git
+gcc|gcc
+"
+    while IFS='|' read -r sw_label sw_bins; do
+        [ -z "$sw_label" ] && continue
+        sw_info=$(sw_probe "$sw_label" $sw_bins)
+        IFS='|' read -r sw_ver sw_path sw_src <<< "$sw_info"
+        if [ "$sw_ver" = "未安装" ]; then
+            add_rowN "$sw_label" "软件" "—" "未安装" "—" "$sw_src"
+        else
+            # 版本单元格只放版本串（含路径会过长）；来源列写明路径与取值命令
+            add_rowN "$sw_label" "软件" "—" "$sw_ver" "—" "${sw_src}｜${sw_path}"
+        fi
+        rows=$((rows + 1))
+    done <<< "$sw_specs"
+
+    # Tomcat 常以 catalina.sh 形式装在固定目录、不在 PATH：单独按常见路径探测
+    sw_info=""
+    for swp in "${CATALINA_HOME:-}/bin/catalina.sh" /usr/local/tomcat/bin/catalina.sh \
+               /usr/local/tomcat-*/bin/catalina.sh /opt/tomcat/bin/catalina.sh \
+               /opt/tomcat-*/bin/catalina.sh /usr/share/tomcat/bin/catalina.sh; do
+        [ -x "$swp" ] || continue
+        local tv; tv=$("$swp" version 2>&1 | grep -i 'Server version' | head -1 | cut -d: -f2- | trim)
+        [ -z "$tv" ] && tv=$("$swp" version 2>&1 | grep -iE 'Tomcat Version|Apache Tomcat' | head -1 | cut -d: -f2- | trim)
+        [ -n "$tv" ] && { sw_info="${tv}|${swp}|catalina.sh version"; break; }
+    done
+    if [ -n "$sw_info" ]; then
+        IFS='|' read -r sw_ver sw_path sw_src <<< "$sw_info"
+        add_rowN "tomcat (catalina.sh)" "软件" "—" "$sw_ver" "—" "${sw_src}｜${sw_path}"
+    else
+        # sw_probe 已探过 PATH 里的 catalina/catalina.sh；这里只补「常见目录也没有」
+        if ! command -v catalina.sh &>/dev/null && ! command -v catalina &>/dev/null; then
+            add_rowN "tomcat (catalina.sh)" "软件" "—" "未安装" "—" "PATH 与常见安装目录均未找到 catalina.sh"
+            rows=$((rows + 1))
+        fi
+    fi
 }
 
 # =============================================================================
@@ -3302,10 +3813,17 @@ blkid_fields() {
     local dev="/dev/$1" be=""
     [ -b "$dev" ] || { printf '\t\t\n'; return; }
     be=$(blkid -o export "$dev" 2>/dev/null)
-    printf '%s\t%s\t%s\n' \
+    local bl
+    bl=$(echo "$be" | grep '^LABEL=' | head -1 | cut -d= -f2- | trim)
+    # v5.24.8：LABEL 为空回退 PARTLABEL（GPT 分区名），均为设备原文
+    [ -z "$bl" ] && bl=$(echo "$be" | grep '^PARTLABEL=' | head -1 | cut -d= -f2- | trim)
+    # 用 | 分隔而非 tab：bash read 以 tab 为 IFS 时会折叠连续 / 前导空字段，
+    # 曾导致 "\t\tbios_load" 被读成首字段（文件系统列误显示 bios_load）。
+    # UUID / 文件系统 / 标签值都不会含 |，改分隔符后空字段位置不再错位。
+    printf '%s|%s|%s\n' \
         "$(echo "$be" | grep '^TYPE='    | head -1 | cut -d= -f2- | trim)" \
         "$(echo "$be" | grep '^UUID='    | head -1 | cut -d= -f2- | trim)" \
-        "$(echo "$be" | grep '^LABEL='   | head -1 | cut -d= -f2- | trim)"
+        "$bl"
 }
 
 # 标签与 UUID 合并成一格，尽量短；UUID 保留完整以便资产盘点
@@ -3338,6 +3856,8 @@ collect_partition_info() {
         # 因此不能用 rc 判 -P 是否"被支持"，必须单独记一个 _p_ok 标志。
         local _p_ok=0
         for cols in \
+            "NAME,MAJ:MIN,RM,SIZE,RO,TYPE,MOUNTPOINT,PKNAME,FSTYPE,UUID,LABEL,PARTLABEL,PTTYPE" \
+            "NAME,MAJ:MIN,RM,SIZE,RO,TYPE,MOUNTPOINT,PKNAME,FSTYPE,UUID,LABEL,PARTLABEL" \
             "NAME,MAJ:MIN,RM,SIZE,RO,TYPE,MOUNTPOINT,PKNAME,FSTYPE,UUID,LABEL,PTTYPE" \
             "NAME,MAJ:MIN,RM,SIZE,RO,TYPE,MOUNTPOINT,PKNAME,FSTYPE,UUID,LABEL" \
             "NAME,MAJ:MIN,RM,SIZE,RO,TYPE,MOUNTPOINT,PKNAME,FSTYPE" \
@@ -3421,10 +3941,14 @@ collect_partition_info() {
             fs=$(lsblk_pval "$line" FSTYPE)
             uuid=$(lsblk_pval "$line" UUID)
             label=$(lsblk_pval "$line" LABEL)
+            # v5.24.8：文件系统 LABEL 为空时回退到 PARTLABEL（GPT 分区名，
+            # 如 boot/com/data），仍是设备原文、不推断；两列都在的列集才取得到。
+            [ -z "$label" ] && label=$(lsblk_pval "$line" PARTLABEL)
             # 老 lsblk 不支持 FSTYPE/UUID 列（分级降到最小列集）时用 blkid 补
             if [ -z "$fs" ] && [ -z "$uuid" ] && [ "$typ" != "disk" ]; then
-                IFS=$'\t' read -r bfs buu blb <<< "$(blkid_fields "$clean")"
-                fs="$bfs"; uuid="$buu"; label="$blb"
+                IFS='|' read -r bfs buu blb <<< "$(blkid_fields "$clean")"
+                fs="$bfs"; uuid="$buu"
+                [ -z "$label" ] && label="$blb"
             fi
             emit_part_row "$nm" \
                 "$(lsblk_pval "$line" SIZE)" "$fs" \
@@ -3435,7 +3959,7 @@ collect_partition_info() {
         for t in "${TSV[@]}"; do
             IFS=$'\t' read -r nm sz typ mnt <<< "$t"
             clean=$(echo "$nm" | sed 's/^[^A-Za-z0-9]*//')
-            IFS=$'\t' read -r bfs buu blb <<< "$(blkid_fields "$clean")"
+            IFS='|' read -r bfs buu blb <<< "$(blkid_fields "$clean")"
             emit_part_row "$nm" "$sz" "$bfs" "$mnt" "$buu" "$blb" "$clean" "$typ" ""
         done
     fi
@@ -3455,7 +3979,7 @@ collect_partition_info() {
             mntline=$(grep -E "^/dev/${dname}[[:space:]]" /proc/mounts 2>/dev/null | head -1)
             mnt2=$(echo "$mntline" | awk '{print $2}')
             typ2="part"; [ -d "/sys/block/${dname}" ] && typ2="disk"
-            IFS=$'\t' read -r bfs buu blb <<< "$(blkid_fields "$dname")"
+            IFS='|' read -r bfs buu blb <<< "$(blkid_fields "$dname")"
             [ -z "$bfs" ] && bfs=$(echo "$mntline" | awk '{print $3}')
             emit_part_row "$dname" "$sz2" "$bfs" "$mnt2" "$buu" "$blb" "$dname" "$typ2" ""
         done <<< "$raw"
@@ -3911,12 +4435,12 @@ make_worksheet_xml() {
     cat << XLSWORKSHEET
   <Worksheet ss:Name="${sheet_name}">
     <Table>
-      <Column ss:AutoFitWidth="0" ss:Width="118"/>
+      <Column ss:AutoFitWidth="0" ss:Width="170"/>
+      <Column ss:AutoFitWidth="0" ss:Width="200"/>
       <Column ss:AutoFitWidth="0" ss:Width="150"/>
-      <Column ss:AutoFitWidth="0" ss:Width="100"/>
-      <Column ss:AutoFitWidth="0" ss:Width="128"/>
-      <Column ss:AutoFitWidth="0" ss:Width="150"/>
-      <Column ss:AutoFitWidth="0" ss:Width="205"/>
+      <Column ss:AutoFitWidth="0" ss:Width="185"/>
+      <Column ss:AutoFitWidth="0" ss:Width="215"/>
+      <Column ss:AutoFitWidth="0" ss:Width="300"/>
 ${data_rows}
     </Table>
   </Worksheet>
