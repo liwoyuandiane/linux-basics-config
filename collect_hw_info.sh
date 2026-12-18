@@ -26,7 +26,7 @@
 # 注释约定：'# ====' 分章节，'# ----' 分小节，'#' 说明设计意图与已知坑。
 # =============================================================================
 
-SCRIPT_VERSION="5.26.1"
+SCRIPT_VERSION="5.26.2"
 SCRIPT_NAME=$(basename "$0")
 
 # ---- 硬盘性能测试配置 ----
@@ -353,8 +353,12 @@ ${SCRIPT_NAME} v${SCRIPT_VERSION} — 完整说明
   主表同一行（接口名、速率不再各写两遍，ethtool 速率在主表已有 sysfs 速率时
   自动省略）；② 硬盘「接口 / 介质」原独立表删除，接口与机械/固态只保留主表
   第 4 列一处，判定依据口径并入「采集说明」；③ 内存「DDR 代数」并入「内存
-  类型 / DDR 代数」一行；④ 全局 6 列列宽整体加宽约 25%（约 850→1220pt），
+  类型 / DDR 代数」一行；④ 全局 6 列列宽整体加宽约 43%（851→1220pt），
   长文本换行更少。SMART 寿命计数表字段与主表不同，不重复，予以保留。
+  v5.26.2 起（仅修边角口径，字段/数据/采集口径不变）：① 老 lsblk / /proc
+  兜底路径 blkid_fields() 对非块设备的空回退由 tab 改为与三个调用点一致的
+  「|」分隔，避免文件系统列出现空白、UUID/标签错位；② 校准本说明与
+  README 的列宽描述为 851→1220pt（约 +43%），同步代码注释里的列宽数值。
   健康状态显示 OK 仅为设备自评，不代表有完整属性表。其余物理机读不到才计警告。
   脚本按 GNU coreutils / GNU grep / GNU sed 编写与验证；BusyBox 等精简
   环境未在支持范围内（其 grep 词边界、sed 换行处理与 GNU 存在差异）。
@@ -610,7 +614,7 @@ _str_cell() {
     echo "      <Cell${s}${m}><Data ss:Type=\"String\">${value}</Data></Cell>"
 }
 
-# 列宽是整张工作表共用的（118/150/100/128/150/205），没法给某节单独设。
+# 列宽是整张工作表共用的（170/200/150/185/215/300），没法给某节单独设。
 # 不足 6 列的表，最后一格自动 MergeAcross 到剩余列，长文本就不会被挤在
 # 100~150 宽的窄列里折成好几行 —— 网卡型号、出厂说明、分区汇总都受益。
 TOTAL_COLS=6
@@ -651,7 +655,7 @@ add_section() {
 }
 
 add_row() {
-    # 两列 kv 行：值横跨第 2~6 列（约 733 点），系统版本、控制器等长文本一行放得下
+    # 两列 kv 行：值横跨第 2~6 列（约 1050 点），系统版本、控制器等长文本一行放得下
     DATA_ROWS="${DATA_ROWS}
     <Row>
       $(_str_cell "label" "$(xml_esc "$1")")
@@ -3808,10 +3812,10 @@ partition_usage_short() {
 }
 
 # 老 lsblk / /proc 兜底路径用 blkid 补文件系统、UUID、标签（一次调用）
-# 输出 TSV：FSTYPE | UUID | LABEL
+# 输出以 | 分隔：FSTYPE|UUID|LABEL（与三个调用点的 IFS='|' 一致）
 blkid_fields() {
     local dev="/dev/$1" be=""
-    [ -b "$dev" ] || { printf '\t\t\n'; return; }
+    [ -b "$dev" ] || { printf '||\n'; return; }
     be=$(blkid -o export "$dev" 2>/dev/null)
     local bl
     bl=$(echo "$be" | grep '^LABEL=' | head -1 | cut -d= -f2- | trim)
