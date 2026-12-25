@@ -26,7 +26,7 @@
 # 注释约定：'# ====' 分章节，'# ----' 分小节，'#' 说明设计意图与已知坑。
 # =============================================================================
 
-SCRIPT_VERSION="5.26.4"
+SCRIPT_VERSION="5.26.5"
 SCRIPT_NAME=$(basename "$0")
 
 # ---- 硬盘性能测试配置 ----
@@ -181,9 +181,10 @@ ${SCRIPT_NAME} v${SCRIPT_VERSION} — 完整说明
   页签名为 <3位序号>-<设备标识SN>，例如 001-ZFA1BFP9。整机 DMI 序列号读不到
   （Kylin/飞腾机器常回 "Not Set"）时自动改用第一块硬盘 SN，再退回主机名。
   序号前缀必须保留：Excel 不允许同名页签。
-  用 Excel/WPS 删除任意一个页签后另存，再次执行仍按剩余页签的最大序号 +1
-  顺延：有 001/002 时删掉 001 → 写 003；删掉 002 → 写 002（最大号被删就复用
-  该编号，不留空洞、不从头重编）。60 页签删掉 001 → 写 061，不会报错。
+  序号按「当前是第几个页签」递增：新页签编号 = 现有页签个数 + 1。把页签名
+  改成汉字 / 别名（不含数字）也不影响续编：5 个页签再执行就写 006。
+  用 Excel/WPS 删除任意一个页签后另存，同样按剩余页签个数 +1 顺延；删中间
+  页签会让编号重复，但页签名带 SN 后缀不会同名，Excel 仍可打开。
   外部工具重排过的 XML（缩进 / 尾随空格 / ss: 元素与属性前缀 / Name= 无前缀
   属性 / 闭合标签内空白 / CRLF / BOM / 压成单行）都能识别；但「另存为」
   二进制 .xls 不是文本 XML，脚本会拒收，此时请用 -o 另存新文件。
@@ -363,6 +364,9 @@ ${SCRIPT_NAME} v${SCRIPT_VERSION} — 完整说明
   移除内部产品型号 / 系统名等设备标识，保留通用技术口径；脚本逻辑未动。
   v5.26.4 起（仅文档精简，字段/数据/采集口径不变）：README 压缩为速查
   版，二进制来源一节全文保留；完整数据边界与版本沿革仍以本说明为准。
+  v5.26.5 起（页签编号与追加报错口径，字段/数据/采集口径不变）：页签序号
+  改按现有页签个数 +1，与页签名是否被改名无关；替换文件失败时给出占用
+  诊断并有限重试，原文件不变；回滚结果不再静默吞错。
   健康状态显示 OK 仅为设备自评，不代表有完整属性表。其余物理机读不到才计警告。
   脚本按 GNU coreutils / GNU grep / GNU sed 编写与验证；BusyBox 等精简
   环境未在支持范围内（其 grep 词边界、sed 换行处理与 GNU 存在差异）。
@@ -4484,11 +4488,11 @@ get_max_sheet_num() {
 }
 
 # 统计文件里的页签个数（按 <Worksheet 起始标签出现次数，不按行数），
-# 用于单文件 255 上限判断。外部把 XML 压成单行时也不会漏计；10# 归一
-# 避免 wc 输出被当八进制。与 get_max_sheet_num 分开：个数管"满没满"，
-# 最大序号管"下一个编号是多少"，两者互不替代。
-# 与取号一致，兼容 <ss:Worksheet> 元素前缀、Name=（无 ss: 前缀）与单引号
-# 属性，避免外部工具另存后出现「能追加但上限数不到」的静默失效。
+# 同时用于 255 上限判断与「新页签编号 = 个数 + 1」。外部把 XML 压成单行
+# 时也不会漏计；10# 归一避免 wc 输出被当八进制。取号不再用
+# get_max_sheet_num：页签名被改成别名后读不到最大号，编号会回退到 001。
+# 兼容 <ss:Worksheet> 元素前缀、Name=（无 ss: 前缀）与单引号属性，
+# 避免外部工具另存后出现「能追加但上限数不到」的静默失效。
 count_sheets() {
     local file="$1" n
     [ ! -f "$file" ] && { echo "0"; return 0; }
@@ -4650,10 +4654,12 @@ main() {
         fi
     fi
 
-    # 页签名（Excel 上限 31 字符）：必须在锁内读页签号，否则两个并发实例
+    # 页签名（Excel 上限 31 字符）：必须在锁内读页签个数，否则两个并发实例
     # 都读到同一个 N、都写 N+1，后写的覆盖先写的；N>999 时 printf 自然输出
     # 4 位数，配合 max_sn_len 截断仍不会超 31 字符，不做回绕（回绕会撞重名）
-    local curr_num; curr_num=$(get_max_sheet_num "$OUTPUT_FILE")
+    # 按「第几个页签」取号（个数 +1）：页签名改成汉字 / 别名后仍能续编，
+    # 不依赖 NNN- 前缀；删中间页签可能重复编号，页签名带 SN 不会同名。
+    local curr_num; curr_num=$(count_sheets "$OUTPUT_FILE")
     # 纵深防御：即便函数被替换或旧文件里混入怪值，也先清洗成纯数字，
     # 再用 10# 显式指定十进制，杜绝前导零被当八进制（008/009/010…）
     curr_num=$(printf '%s' "$curr_num" | tr -cd '0-9')
@@ -4795,17 +4801,30 @@ XLSHEAD
             append_err="追加页签失败: ${OUTPUT_FILE}（磁盘满 / 配额 / IO 错误？）"
         fi
 
-        # 整体写临时文件后原子 mv：与创建分支一致按 umask 定权限，任一失败
-        # 都回滚备份，绝不在目标文件里留下半截内容后宣称成功。
+        # 整体写临时文件后原子 mv：与创建分支一致按 umask 定权限，所有写入都
+        # 落在 append_tmp，替换失败时目标文件通常未被触碰。drvfs/9p 上覆盖正被
+        # Excel/WPS/OneDrive 占用的文件会 Permission denied，瞬时占用常在 1~2 秒
+        # 内释放，故有限重试；常驻占用则快速失败，不空等、不给含糊报错。
         if [ -z "$append_err" ]; then
             chmod "$(printf '%o' "$((0666 & ~0$(umask)))")" "$append_tmp" 2>/dev/null
-            if ! mv -f "$append_tmp" "$OUTPUT_FILE"; then
-                append_err="替换文件失败: ${OUTPUT_FILE}"
+            local _mv_ok=0 _mv_try=0 _mv_err=""
+            while [ "$_mv_try" -lt 3 ]; do
+                if _mv_err=$(mv -f "$append_tmp" "$OUTPUT_FILE" 2>&1); then _mv_ok=1; break; fi
+                _mv_try=$((_mv_try + 1))
+                [ "$_mv_try" -lt 3 ] && sleep 1
+            done
+            if [ "$_mv_ok" -ne 1 ]; then
+                append_err="替换文件失败: ${OUTPUT_FILE}（目标文件正被其他程序占用或不可替换，常见于 Excel/WPS 打开、OneDrive / 杀毒软件同步；请关闭后重试，或用 -o 另存新文件。原文件未改动）"
+                [ -n "$_mv_err" ] && log_info "底层错误: ${_mv_err}"
             fi
         fi
 
         if [ -n "$append_err" ]; then
-            cp "$backup_file" "$OUTPUT_FILE" 2>/dev/null
+            # 兜底回滚并检查结果，不再静默吞掉失败；占用场景下 cp 同样会失败，
+            # 仅作提示、不另计错误（替换失败前所有写入都在临时文件）。
+            if ! cp "$backup_file" "$OUTPUT_FILE" 2>/dev/null; then
+                log_info "回滚备份未成功（目标可能正被占用）：原文件应仍保持原样，如不放心可在关闭占用程序后核对"
+            fi
             rm -f "$append_tmp" "$backup_file" 2>/dev/null
             record_error "$append_err"
             summary_errors
