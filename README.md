@@ -182,4 +182,4 @@ sudo bash /media/usb/collect_hw_info.sh /media/usb
 
 ---
 
-当前脚本版本：**v5.26.6**（随时可用 `./collect_hw_info.sh -v` 确认）
+当前脚本版本：**v5.26.7**（随时可用 `./collect_hw_info.sh -v` 确认）

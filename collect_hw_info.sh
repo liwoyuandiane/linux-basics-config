@@ -26,7 +26,7 @@
 # 注释约定：'# ====' 分章节，'# ----' 分小节，'#' 说明设计意图与已知坑。
 # =============================================================================
 
-SCRIPT_VERSION="5.26.6"
+SCRIPT_VERSION="5.26.7"
 SCRIPT_NAME=$(basename "$0")
 
 # ---- 硬盘性能测试配置 ----
@@ -371,6 +371,10 @@ ${SCRIPT_NAME} v${SCRIPT_VERSION} — 完整说明
   /WPS 改写过 <Styles> 的存量文件时，补齐缺失的 title/section/label/value
   定义以恢复新页签格式；样式完好时完全不介入，单行压缩 XML 亦按行内插入
   处理，原页签与既有样式一字不动。旧版生成的 .xls 可继续追加，无需重建。
+  v5.26.7 起（仅页签计数实现调整，行为/字段/数据不变）：页签个数改由 awk
+  累加 <Worksheet ... Name= 匹配次数统计，不再经 grep；单行压缩 XML、
+  <ss:Worksheet>、无 ss: 前缀 Name=、单引号属性仍照常计数，取号与 ${MAX_SHEETS}
+  上限判断结果与旧版一致；同时移除已不参与取号的旧最大号解析函数。
   健康状态显示 OK 仅为设备自评，不代表有完整属性表。其余物理机读不到才计警告。
   脚本按 GNU coreutils / GNU grep / GNU sed 编写与验证；BusyBox 等精简
   环境未在支持范围内（其 grep 词边界、sed 换行处理与 GNU 存在差异）。
@@ -4525,41 +4529,20 @@ XLSWORKSHEET
 # =============================================================================
 # 页签序号管理
 # =============================================================================
-get_max_sheet_num() {
-    local file="$1"
-    [ ! -f "$file" ] && echo "0" && return
-    local nums
-    # awk 的 +0 强制按十进制解析并去掉前导零：页签名是 "008" 这种零填充串，
-    # 若把字面串直接交给调用方 $((...))，bash 会按八进制解析，008/009 报
-    # "value too great for base"、010 被当成 8，批量汇总第 9 页签起整脚本退出。
-    # 过滤 ^[0-9]+$ 同时挡住 sed 分支里未匹配行的整行输出。
-    # 只从 <Worksheet ... Name="NNN..." 的页签属性里取号：Excel/WPS 删除页签
-    # 后另存可能把元素写成 <ss:Worksheet>、把属性写成 Name=（无 ss: 前缀）或
-    # 单引号；旧版只认 <Worksheet ss:Name= 时会数不到页签，导致 255 上限失效
-    # 且编号悄悄回退到 001（同机同 SN 会生成完全同名页签，Excel 直接打不开）。
-    # (ss:)? 同时覆盖带前缀/无前缀元素，Name=. 的 . 匹配单/双引号，
-    # [^>]* 保证不跨出起始标签（单行压缩 XML 也不串号）。
-    if echo "test" | grep -oP 'test' &>/dev/null; then
-        nums=$(grep -oP '<(ss:)?Worksheet[^>]*Name=.\K[0-9]+' "$file" 2>/dev/null \
-               | awk '/^[0-9]+$/{print $1+0}' | sort -n)
-    else
-        nums=$(grep -oE '<(ss:)?Worksheet[^>]*Name=.[0-9]+' "$file" 2>/dev/null \
-               | sed -E 's/.*Name=.([0-9]+)$/\1/' \
-               | awk '/^[0-9]+$/{print $1+0}' | sort -n)
-    fi
-    [ -n "$nums" ] && echo "$(echo "$nums" | tail -1)" || echo "0"
-}
-
-# 统计文件里的页签个数（按 <Worksheet 起始标签出现次数，不按行数），
+# 统计文件里的页签个数（按 <Worksheet ... Name= 起始标签出现次数，不按行数），
 # 同时用于 255 上限判断与「新页签编号 = 个数 + 1」。外部把 XML 压成单行
-# 时也不会漏计；10# 归一避免 wc 输出被当八进制。取号不再用
-# get_max_sheet_num：页签名被改成别名后读不到最大号，编号会回退到 001。
+# 时也不会漏计；用 awk 累加 gsub 的替换次数，不依赖 grep（grep -c 只数
+# 行，WPS 把内容压成超长行时会严重少算）；替换回匹配原文（"&"）不改文件
+# 内容，一次扫描线性计数。10# 归一避免输出被当八进制。
 # 兼容 <ss:Worksheet> 元素前缀、Name=（无 ss: 前缀）与单引号属性，
 # 避免外部工具另存后出现「能追加但上限数不到」的静默失效。
 count_sheets() {
     local file="$1" n
     [ ! -f "$file" ] && { echo "0"; return 0; }
-    n=$(grep -oE '<(ss:)?Worksheet[^>]*Name=' "$file" 2>/dev/null | wc -l)
+    n=$(awk '
+        { n += gsub(/<(ss:)?Worksheet[^>]*Name=/, "&") }
+        END { print n + 0 }
+    ' "$file" 2>/dev/null)
     n=$(printf '%s' "${n:-0}" | tr -cd '0-9')
     [ -z "$n" ] && n=0
     echo "$((10#$n))"
