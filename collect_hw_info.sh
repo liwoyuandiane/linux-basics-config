@@ -26,7 +26,7 @@
 # 注释约定：'# ====' 分章节，'# ----' 分小节，'#' 说明设计意图与已知坑。
 # =============================================================================
 
-SCRIPT_VERSION="5.26.7"
+SCRIPT_VERSION="5.26.8"
 SCRIPT_NAME=$(basename "$0")
 
 # ---- 硬盘性能测试配置 ----
@@ -91,6 +91,74 @@ summary_errors() {
     fi
 }
 
+# =============================================================================
+# 页签 SN 重复检查
+# 定义前置：参数解析后 -c 只检查模式要立即执行，此时后面的函数尚未定义。
+# =============================================================================
+# 只从页签属性 <Worksheet ... Name="NNN-<SN>"> 取 SN，与页签命名同源、每页签
+# 一个值，不翻页签内容；报告所有重复组。纯提示，不计入警告/错误、不改退出码。
+report_duplicate_sn() {
+    local file="$1"
+    [ -r "$file" ] || { log_info "页签 SN 重复检查: 文件不可读，跳过: ${file}"; return 0; }
+    local lines total=0 skipped=0 groups="" group_count=0 kind a b sn sheets
+    # RS='<' 把文件切成「< 之后到下一个 < 之前」的记录：WPS 压成单行也照样
+    # 流式线性扫描，不建大数组；与 count_sheets 一致，不依赖 grep。
+    lines=$(awk -v RS='<' '
+        {
+            tag = $0
+            p = index(tag, ">")
+            if (p) tag = substr(tag, 1, p - 1)
+            if (tag !~ /^(ss:)?Worksheet.*Name=["\047][^"\047]*["\047]/) next
+            name = tag
+            sub(/^.*Name=["\047]/, "", name)
+            sub(/["\047].*$/, "", name)
+            total++
+            sn = name
+            # 改名为汉字/别名的页签没有 NNN- 前缀，无法取 SN，明确跳过
+            if (sn !~ /^[0-9]+-/) { skipped++; next }
+            sub(/^[0-9]+-/, "", sn)
+            cnt[sn]++
+            seen[sn] = seen[sn] " " name
+        }
+        END {
+            for (s in seen) if (cnt[s] > 1) printf "DUP\t%s\t%s\n", s, substr(seen[s], 2)
+            printf "TOTAL\t%d\n", total
+            printf "SKIP\t%d\n", skipped
+        }
+    ' "$file" 2>/dev/null | sort)
+
+    while IFS=$'\t' read -r kind a b; do
+        case "$kind" in
+            TOTAL) total="$a" ;;
+            SKIP)  skipped="$a" ;;
+            DUP)   groups="${groups}${a}\t${b}\n"; group_count=$((group_count + 1)) ;;
+        esac
+    done <<< "$lines"
+
+    if [ "$group_count" -eq 0 ]; then
+        log_info "页签 SN 重复检查: 未发现重复（共 ${total} 个页签）"
+        [ "$skipped" -gt 0 ] \
+            && log_info "页签 SN 重复检查: ${skipped} 个页签已改名/无数字前缀，未参与比对"
+        return 0
+    fi
+
+    echo ""
+    echo "=============================================="
+    echo "  【提示】检测到重复的硬盘 SN（共 ${group_count} 组，同一设备可能重复采集）"
+    echo "=============================================="
+    while IFS=$'\t' read -r sn sheets; do
+        echo "  硬盘 SN: ${sn}"
+        echo "    重复页签: ${sheets}"
+        echo "    说明: 以上页签的硬盘 SN 一致，疑似同一台设备重复采集，请核对并处理"
+    done < <(printf '%b' "$groups")
+    [ "$skipped" -gt 0 ] \
+        && echo "  另有 ${skipped} 个页签已改名/无数字前缀，未参与比对"
+    echo "  以上为提示信息，不计入错误/警告，脚本仍按成功处理"
+    echo "=============================================="
+    echo ""
+    return 0
+}
+
 # 检查文件是否可写
 check_file_writable() {
     local file_path="$1"
@@ -150,6 +218,7 @@ show_help() {
   sudo ./${SCRIPT_NAME} /mnt/usb                 # 指定输出目录
   sudo ./${SCRIPT_NAME} -d /dev/sda -s 5G        # 附带硬盘性能测试
   sudo ./${SCRIPT_NAME} -o /tmp/机房A-01.xls     # 指定输出文件名
+  ./${SCRIPT_NAME} -c /tmp/机房A-01.xls          # 只检查页签 SN 是否重复（不采集）
 
 选项:
   -h, --help                    显示此帮助
@@ -159,9 +228,11 @@ show_help() {
   -s, --size <大小>             测试文件大小，默认 ${DISK_TEST_SIZE_DEFAULT}（K/M/G，大小写均可）
   -p, --test-path <目录>        测试文件写入目录，默认 ${TEST_FILE_DIR_DEFAULT}
   -o, --output <文件>           指定输出 .xls 文件（默认 <输出目录>/collect_hw_info.xls）
+  -c, --check-sn [文件]         只检查页签 SN 是否重复，不采集不写文件（默认 collect_hw_info.xls）
   --                            结束选项解析，其后仅作输出目录
 
 输出:  <输出目录>/collect_hw_info.xls（单文件最多 ${MAX_SHEETS} 页签，满后报错；-o 优先）
+       导出后自动检查页签 SN 重复，重复组醒目提示（纯提示，不算错误、不影响退出码）
        参数错误 exit 2；完整说明用 --help-full（内置，单文件离线可查）
 EOF
     exit 0
@@ -181,6 +252,8 @@ ${SCRIPT_NAME} v${SCRIPT_VERSION} — 完整说明
   页签名为 <3位序号>-<设备标识SN>，例如 001-ZFA1BFP9。整机 DMI 序列号读不到
   （Kylin/飞腾机器常回 "Not Set"）时自动改用第一块硬盘 SN，再退回主机名。
   序号前缀必须保留：Excel 不允许同名页签。
+  导出完成后会按页签名里的 SN 检查是否重复采集，重复组醒目提示（纯提示、
+  不算错误）；也可用 -c 只检查不采集，口径见第 8 节。
   序号按「当前是第几个页签」递增：新页签编号 = 现有页签个数 + 1。把页签名
   改成汉字 / 别名（不含数字）也不影响续编：5 个页签再执行就写 006。
   用 Excel/WPS 删除任意一个页签后另存，同样按剩余页签个数 +1 顺延；删中间
@@ -375,6 +448,10 @@ ${SCRIPT_NAME} v${SCRIPT_VERSION} — 完整说明
   累加 <Worksheet ... Name= 匹配次数统计，不再经 grep；单行压缩 XML、
   <ss:Worksheet>、无 ss: 前缀 Name=、单引号属性仍照常计数，取号与 ${MAX_SHEETS}
   上限判断结果与旧版一致；同时移除已不参与取号的旧最大号解析函数。
+  v5.26.8 起（新增提示与只检查模式，字段/数据/采集与既有逻辑不变）：导出
+  完成后检查所有页签命名用的 SN，重复组醒目列出（纯提示、不计警告/错误、
+  不改退出码、不写文件）；新增 -c/--check-sn [文件] 只检查模式，不给文件名
+  时默认当前目录 collect_hw_info.xls，不采集、不写文件。
   健康状态显示 OK 仅为设备自评，不代表有完整属性表。其余物理机读不到才计警告。
   脚本按 GNU coreutils / GNU grep / GNU sed 编写与验证；BusyBox 等精简
   环境未在支持范围内（其 grep 词边界、sed 换行处理与 GNU 存在差异）。
@@ -390,6 +467,10 @@ ${SCRIPT_NAME} v${SCRIPT_VERSION} — 完整说明
   硬件信息照常交付。页签数达到 ${MAX_SHEETS} 上限也按硬错误 exit 1，
   并打印"备份 → 删除 → 重试"的具体操作提示。
   -o 优先于位置参数；输出父目录不存在时自动创建。
+  -c/--check-sn 只检查页签 SN 是否重复：不采集、不写文件、不加锁，文件名
+  可选，不给时默认当前目录 collect_hw_info.xls；重复组只是醒目提示，不是
+  错误，检查成功时退出码恒 0（与是否重复无关）。与 -d/-s/-p/-o/输出目录
+  互斥；文件不存在或不可读 exit 2。
   -- 之后的参数一律按输出目录处理；输出目录重复指定会报错。
   -s 接受 数字+K/M/G（大小写均可），如 10G / 512m。
   -d 可多次指定（自动去重保序，开跑前校验块设备），每盘单独成章；
@@ -399,6 +480,8 @@ ${SCRIPT_NAME} v${SCRIPT_VERSION} — 完整说明
   ${SCRIPT_NAME}                                # 当前目录生成
   ${SCRIPT_NAME} -o /tmp/机房A-01.xls           # 指定输出文件名
   ${SCRIPT_NAME} -d /dev/sda -s 5G /tmp         # 5G 测试并输出到 /tmp
+  ${SCRIPT_NAME} -c                             # 只检查当前目录文件
+  ${SCRIPT_NAME} -c /tmp/机房A-01.xls           # 只检查指定文件
   ${SCRIPT_NAME} -H                             # 显示本说明
 EOF
     exit 0
@@ -409,6 +492,10 @@ OUTPUT_DIR_SET=0            # 位置参数只能给一次
 OUTPUT_FILE_OVERRIDE=""     # -o 指定的输出文件（优先于 输出目录）
 OUTPUT_FILE_OVERRIDE_SET=0  # -o 也只能指定一次，与位置参数口径一致
 ONLY_POSITIONAL=0           # 遇到 -- 后，剩余参数一律按输出目录处理
+CHECK_SN_MODE=0             # -c 只检查模式：不采集、不写文件
+CHECK_SN_FILE="collect_hw_info.xls"  # 不给文件名时默认检查当前目录这个文件
+CHECK_SN_FILE_SET=0
+DISK_TEST_SIZE_SET=0        # -s 是否显式给过：-c 只检查模式下不允许混用
 
 # CLI 约定：参数错误要给出可操作的提示，并以非零码退出（便于批量脚本判断成败），
 # 而不是打印整页帮助后 exit 0。
@@ -452,12 +539,24 @@ while [ $# -gt 0 ]; do
             need_arg "-s/--size" "$2" "指定测试文件大小"
             # 单位统一成大写，下游 parse_size_mb / fio / 报表文案口径一致
             DISK_TEST_SIZE=$(echo "$2" | sed 's/k$/K/; s/m$/M/; s/g$/G/')
+            DISK_TEST_SIZE_SET=1
             echo "$DISK_TEST_SIZE" | grep -qE '^[1-9][0-9]*[KMG]$' \
                 || usage_error "无效的大小格式 '$2'，支持 数字+K/M/G (如 10G, 512M)；数字须为正整数（拒绝 0 与前导零）"
             shift 2 ;;
         -p|--test-path)
             need_arg "-p/--test-path" "$2" "指定测试文件目录"
             TEST_FILE_DIR="$2"; TEST_FILE_DIR_SET=1; shift 2 ;;
+        -c|--check-sn)
+            [ "$CHECK_SN_FILE_SET" -eq 1 ] \
+                && usage_error "-c/--check-sn 只能指定一次（已指定: ${CHECK_SN_FILE}）"
+            CHECK_SN_MODE=1; CHECK_SN_FILE_SET=1
+            # 文件名可选：下一个参数本身是选项（含 --）时不吃它，避免把
+            # -v / -o 等当成待检查文件名；不给则用当前目录的默认文件。
+            if [ $# -gt 1 ] && [ -n "$2" ] && [[ "$2" != -* ]]; then
+                CHECK_SN_FILE="$2"; shift 2
+            else
+                shift
+            fi ;;
         -*) usage_error "未知参数 '$1'" ;;
         *)
             [ "$OUTPUT_DIR_SET" -eq 1 ] && usage_error "输出目录只能指定一次（已指定: ${OUTPUT_DIR}）"
@@ -466,6 +565,21 @@ while [ $# -gt 0 ]; do
             OUTPUT_DIR_SET=1; shift ;;
     esac
 done
+
+# -c/--check-sn 只检查模式：不采集、不写文件、不加锁，参数解析后立即退出，
+# 避免走到下面的采集前准备（尤其是输出父目录自动创建）。
+if [ "$CHECK_SN_MODE" -eq 1 ]; then
+    if [ "$DISK_DEVICE_SET" -eq 1 ] || [ "$TEST_FILE_DIR_SET" -eq 1 ] \
+        || [ "$DISK_TEST_SIZE_SET" -eq 1 ] \
+        || [ "$OUTPUT_FILE_OVERRIDE_SET" -eq 1 ] || [ "$OUTPUT_DIR_SET" -eq 1 ]; then
+        usage_error "-c/--check-sn 只做检查，不能同时指定采集/输出参数（待测硬盘、测试大小、测试目录、输出目录、-o）"
+    fi
+    [ -f "$CHECK_SN_FILE" ] \
+        || usage_error "待检查文件不存在: ${CHECK_SN_FILE}（默认 collect_hw_info.xls，可用 -c <文件> 指定）"
+    [ -r "$CHECK_SN_FILE" ] || usage_error "待检查文件不可读: ${CHECK_SN_FILE}"
+    report_duplicate_sn "$CHECK_SN_FILE"
+    exit 0
+fi
 
 # -d/-p 真实性校验放在开跑前：性能测试参数错误应立即 exit 2，
 # 而不是采集完全部硬件、跑完测试后才在报表里记一笔（批量脚本会误判成败）
@@ -4889,6 +5003,9 @@ XLSHEAD
     echo ""
     log_info "导出完成！页签: ${sheet_name}"
     echo ""
+
+    # 纯提示：列出所有页签 SN 重复组，不计警告/错误、不改退出码、不写文件
+    report_duplicate_sn "$OUTPUT_FILE"
 
     summary_errors
     # 有错误就不算成功：批量脚本按退出码判断成败（与 --help 的承诺一致）

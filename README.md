@@ -140,10 +140,13 @@ sudo bash /media/usb/collect_hw_info.sh /media/usb
   -s, --size <大小>       测试文件大小，默认 10G（K/M/G）
   -p, --test-path <目录>  测试文件写入目录，默认 /tmp
   -o, --output <文件>     指定输出 .xls（优先于位置参数，只能给一次）
+  -c, --check-sn [文件]   只检查页签 SN 是否重复，不采集/不写文件（不给文件名默认 collect_hw_info.xls）
   --                      结束选项解析
 ```
 
 示例：`sudo ./collect_hw_info.sh -o /tmp/机房A-01.xls`、`sudo ./collect_hw_info.sh -d /dev/sda -d /dev/sdb -s 5G`。
+只检查不采集：`./collect_hw_info.sh -c`、`./collect_hw_info.sh -c /tmp/机房A-01.xls`。
+**导出完成后会自动按页签名里的 SN 检查是否重复采集**：重复组醒目列出页签与 SN（纯提示，不算 `[WARN]`/`[ERROR]`、不影响退出码、不写文件）；`-c` 复用同一套检查但不采集。文件不存在 / 不可读 `exit 2`。
 参数 / 路径类型错误统一 `exit 2`，采集 / 写盘 / 加锁等硬错误 `exit 1`，性能项未测成 `exit 0`。
 环境变量：`SMARTCTL_BIN`（指定 smartctl，优先级最高）、`SMART_PY`（指定 python3，自检不过自动回退）、`SMART_FORCE_NATIVE=1`（强制内嵌 ioctl 探针，仅对照测试用）。
 
@@ -182,4 +185,4 @@ sudo bash /media/usb/collect_hw_info.sh /media/usb
 
 ---
 
-当前脚本版本：**v5.26.7**（随时可用 `./collect_hw_info.sh -v` 确认）
+当前脚本版本：**v5.26.8**（随时可用 `./collect_hw_info.sh -v` 确认）
