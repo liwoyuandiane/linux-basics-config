@@ -169,7 +169,7 @@ sudo bash /media/usb/collect_hw_info.sh /media/usb
 - **出厂日期显示 `2602`**：FARM 是希捷私有码，v5.24.2 起原始值原样写入、不猜年周；准确生产日期看盘体标签 `DOM`（精确到日）。
 - **能不能看出组没组 RAID**：只回显 `/proc/mdstat`、sysfs MD 成员盘、PCI `class 0x0104` 控制器、`scsi_host` 驱动名原文，事实计数不推断阵列级别；硬件卡后的逻辑盘会藏起成员盘，请以 RAID 卡管理工具 / BIOS 为准。Btrfs / ZFS / LVM 不在范围。
 - **硬件 RAID 卡逻辑盘读不到通电、却不报警告**：v5.24.7 起属**预期行为**（与虚拟机 / 云块存储同款）——写「环境说明」含判据原文、保留「提示」行、日志降 `[INFO]`、不计警告。取物理盘信息用 `smartctl -d megaraid,N -i /dev/sda`（N 从 0 试）或进卡管理工具 / BIOS。**台账注意**：这类机器上 `sda` 的 SN / 厂商是逻辑盘原文，不是背后物理盘的。
-- **旧版生成的 .xls 还能追加吗**：能。检测到旧版页签会打 `[INFO]` 并写「版本提示」行；建议删除旧文件重新生成，或用 `-o` 另存。Excel「另存为」的二进制 OLE2 `.xls`、缺 Workbook 开闭标签的半截文件会拒收，原文件一字节不改。若文件正被 Excel/WPS / OneDrive 占用，追加会报「替换文件失败」并提示关闭后重试（v5.26.5 起），原文件同样不变。
+- **旧版生成的 .xls 还能追加吗**：能，**直接继续用就行，不用删掉重新生成、也不用 `-o` 另存**——脚本默认输出到当前目录的 `collect_hw_info.xls`，检测到已有文件就在原文件里追加新页签（检测到旧版页签会打 `[INFO]` 并写「版本提示」行），原页签一字不动。v5.26.6 起，若文件被 Excel/WPS 改写过 `<Styles>`，追加前会补齐缺失的样式定义，新页签格式与旧版一致。Excel「另存为」的二进制 OLE2 `.xls`、缺 Workbook 开闭标签的半截文件会拒收，原文件一字节不改。若文件正被 Excel/WPS / OneDrive 占用，追加会报「替换文件失败」并提示关闭后重试（v5.26.5 起），原文件同样不变。
 - **为什么输出 `.xls` 不是 `.xlsx`**：Excel XML Spreadsheet 2003 是纯 XML，Bash 直接拼字符串即可，不需要任何库或目标机的 Excel 模块。
 
 ---
@@ -182,4 +182,4 @@ sudo bash /media/usb/collect_hw_info.sh /media/usb
 
 ---
 
-当前脚本版本：**v5.26.5**（随时可用 `./collect_hw_info.sh -v` 确认）
+当前脚本版本：**v5.26.6**（随时可用 `./collect_hw_info.sh -v` 确认）

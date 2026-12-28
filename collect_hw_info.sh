@@ -26,7 +26,7 @@
 # 注释约定：'# ====' 分章节，'# ----' 分小节，'#' 说明设计意图与已知坑。
 # =============================================================================
 
-SCRIPT_VERSION="5.26.5"
+SCRIPT_VERSION="5.26.6"
 SCRIPT_NAME=$(basename "$0")
 
 # ---- 硬盘性能测试配置 ----
@@ -367,6 +367,10 @@ ${SCRIPT_NAME} v${SCRIPT_VERSION} — 完整说明
   v5.26.5 起（页签编号与追加报错口径，字段/数据/采集口径不变）：页签序号
   改按现有页签个数 +1，与页签名是否被改名无关；替换文件失败时给出占用
   诊断并有限重试，原文件不变；回滚结果不再静默吞错。
+  v5.26.6 起（仅样式补齐，字段/数据/采集与既有逻辑不变）：追加到被 Excel
+  /WPS 改写过 <Styles> 的存量文件时，补齐缺失的 title/section/label/value
+  定义以恢复新页签格式；样式完好时完全不介入，单行压缩 XML 亦按行内插入
+  处理，原页签与既有样式一字不动。旧版生成的 .xls 可继续追加，无需重建。
   健康状态显示 OK 仅为设备自评，不代表有完整属性表。其余物理机读不到才计警告。
   脚本按 GNU coreutils / GNU grep / GNU sed 编写与验证；BusyBox 等精简
   环境未在支持范围内（其 grep 词边界、sed 换行处理与 GNU 存在差异）。
@@ -4442,6 +4446,65 @@ make_xls_styles() {
 XLSSTYLE
 }
 
+
+# 追加前确保目标文件含脚本依赖的 4 个 Style 定义：外部工具（Excel/WPS 另存
+# XML 2003）会把 <Style ss:ID="title"> 之类改名为 s62/s63 或整块删除，而本
+# 脚本追加的页签仍引用 title/section/label/value，导致悬空引用、新页签无格式。
+# 这里只补缺失的定义，绝不改动任何既有页签或既有 Style。
+_xls_missing_style_frag() {
+    local f="$1" id s prefix=""
+    grep -qE '<ss:Styles([[:space:]>])' "$f" && prefix="ss:"
+    for id in title section label value; do
+        grep -qE "<(ss:)?Style (ss:)?ID=.${id}." "$f" && continue
+        s=$(printf '%s\n' "$(make_xls_styles)" | awk -v id="$id" '
+            $0 ~ "<Style ss:ID=\"" id "\"" {on=1}
+            on {print}
+            on && /<\/Style>/ {exit}
+        ')
+        [ -z "$s" ] && continue
+        if [ -n "$prefix" ]; then
+            printf '%s\n' "$s" | sed -e 's#<Style #<ss:Style #' -e 's#</Style>#</ss:Style>#'
+        else
+            printf '%s\n' "$s"
+        fi
+    done
+}
+ensure_append_styles() {
+    local f="$1" fragfile fullfile
+    fragfile=$(mktemp "${f}.sty_XXXXXX" 2>/dev/null) || return 1
+    _xls_missing_style_frag "$f" > "$fragfile"
+    [ -s "$fragfile" ] || { rm -f "$fragfile"; return 0; }
+    # 一律用「行内插入」而非「匹配行之前打印」：外部把 XML 压成单行时整份
+    # 文件只有一行，在行之前打印会把补齐片段插到 <?xml 之前写坏文件，且
+    # 脚本仍返回成功。这里按 RSTART 把片段拼进原行内部，行首始终保持不变。
+    # END 里 !done 退出 1：目标行没命中就报错回滚，不留静默失败。
+    if grep -qE '<(ss:)?Styles([[:space:]>])' "$f"; then
+        awk -v ff="$fragfile" '
+            BEGIN{ while((getline l < ff)>0) frag=frag l ORS }
+            !done && match($0, /<\/(ss:)?Styles[[:space:]]*>/) {
+                $0 = substr($0,1,RSTART-1) frag substr($0,RSTART); done=1
+            }
+            {print}
+            END{ if(!done) exit 1 }
+        ' "$f" > "${f}.tmp" 2>/dev/null || { rm -f "$fragfile" "${f}.tmp"; return 1; }
+    else
+        fullfile=$(mktemp "${f}.full_XXXXXX" 2>/dev/null) || { rm -f "$fragfile"; return 1; }
+        { printf '  <Styles>\n'; cat "$fragfile"; printf '  </Styles>\n'; } > "$fullfile"
+        awk -v ff="$fullfile" '
+            BEGIN{ while((getline l < ff)>0) frag=frag l ORS }
+            !done && match($0, /<(ss:)?Worksheet[^>]*Name=/) {
+                $0 = substr($0,1,RSTART-1) frag substr($0,RSTART); done=1
+            }
+            {print}
+            END{ if(!done) exit 1 }
+        ' "$f" > "${f}.tmp" 2>/dev/null || { rm -f "$fragfile" "$fullfile" "${f}.tmp"; return 1; }
+        rm -f "$fullfile"
+    fi
+    mv -f "${f}.tmp" "$f" 2>/dev/null || { rm -f "$fragfile" "${f}.tmp"; return 1; }
+    rm -f "$fragfile"
+    return 0
+}
+
 make_worksheet_xml() {
     local sheet_name="$1" data_rows="$2"
     cat << XLSWORKSHEET
@@ -4792,6 +4855,11 @@ XLSHEAD
             }
         ' "$OUTPUT_FILE" > "$append_tmp" 2>/dev/null; then
             append_err="重建文件失败: ${OUTPUT_FILE}"
+        fi
+
+        # 追加页签前补齐缺失的 Style 定义（外部工具改写 <Styles> 后恢复格式）
+        if [ -z "$append_err" ] && ! ensure_append_styles "$append_tmp"; then
+            append_err="补齐样式定义失败: ${OUTPUT_FILE}"
         fi
 
         # 用捕获到的同名闭合标签收尾（外部工具可能写成 </ss:Workbook>），
